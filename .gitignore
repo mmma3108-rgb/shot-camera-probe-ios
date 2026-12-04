@@ -1,0 +1,8 @@
+build/
+staging/
+*.ipa
+*.log
+.DS_Store
+xcuserdata/
+*.xcuserstate
+.qa/

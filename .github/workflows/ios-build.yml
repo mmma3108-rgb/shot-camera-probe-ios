@@ -1,0 +1,43 @@
+name: iPhone camera probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: camera-probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test timing and stationary detector
+        run: |
+          set -euo pipefail
+          swiftc -O App/BallDetector.swift App/ProbeMetrics.swift Tests/main.swift -o "$RUNNER_TEMP/probe-tests"
+          "$RUNNER_TEMP/probe-tests"
+      - name: Build iPhone app without signing credentials
+        run: |
+          set -euo pipefail
+          xcodebuild -project CameraProbe.xcodeproj -scheme CameraProbe -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee xcode-build.log
+      - name: Package IPA for local AltStore signing
+        run: |
+          set -euo pipefail
+          mkdir -p staging/Payload
+          ditto build/Build/Products/Release-iphoneos/CameraProbe.app staging/Payload/CameraProbe.app
+          cd staging
+          ditto -c -k --sequesterRsrc --keepParent Payload ../ShotCameraProbe-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShotCameraProbe-unsigned-IPA
+          path: ShotCameraProbe-unsigned.ipa
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: xcode-build.log
+          retention-days: 7
