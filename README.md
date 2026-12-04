@@ -25,6 +25,8 @@
 
 ## Windows + 온라인 Mac 빌드
 
+첫 설치 파일은 [v0.1.0 릴리스](https://github.com/mmma3108-rgb/shot-camera-probe-ios/releases/tag/v0.1.0)에서 받을 수 있습니다. 첨부된 `ShotCameraProbe-unsigned.ipa`를 사용합니다.
+
 GitHub Actions의 표준 `macos-15` 환경에서 먼저 순수 Swift 검출·시각 테스트를 실행하고, 실제 iPhone용 arm64 앱을 빌드합니다. 워크플로는 Apple 로그인·인증서 없이 빌드하며 결과물은 **서명되지 않은 IPA**입니다. IPA를 아이폰에 복사하는 것만으로 설치되지는 않습니다.
 
 GitHub → 이 저장소 → Actions → `iPhone camera probe` → 성공한 실행 → `ShotCameraProbe-unsigned-IPA` 아티팩트를 받습니다. ZIP을 풀면 `ShotCameraProbe-unsigned.ipa`가 있습니다.
@@ -43,7 +45,7 @@ AltStore **Classic**을 사용합니다. AltStore PAL/App Store/TestFlight 배�
 
 ## 검증 상태
 
-윈도우에서 소스·프로젝트·빌드 워크플로를 준비한 상태로 시작합니다. GitHub Mac 빌드 통과, 아이폰 설치, 120/240fps 실측은 각각 별도로 확인해야 합니다. 빌드 성공만으로 실기 fps나 공 판별 정확도를 보장하지 않습니다.
+2026-12-04, 커밋 `459a91b`의 [GitHub Mac 빌드](https://github.com/mmma3108-rgb/shot-camera-probe-ios/actions/runs/47300747259)에서 시간 계산·정지 후보 테스트와 iPhone용 arm64 Release 빌드가 통과했습니다. 미서명 IPA를 릴리스에 보관했습니다. 아이폰 설치, 120/240fps 실측, 실제 공 판별 정확도는 아직 별도로 확인해야 합니다.
 
 ## 근거
 
