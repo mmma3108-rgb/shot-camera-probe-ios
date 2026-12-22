@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { fatalError(message) }
@@ -27,3 +28,88 @@ detector.reset()
 check(detector.process(gray, width: w, height: h, timestamp: 1) { _, _ in false } == nil, "Non-ball colors must be rejected")
 check(detector.process([UInt8](repeating: 230, count: w * h), width: w, height: h, timestamp: 2) { _, _ in true } == nil, "Blank bright input must be rejected")
 print("PASS: source timing, delivery backlog, duplicate timestamps, stationary lock, loss, color, empty input")
+
+let sw = 320, sh = 240
+let origin = Ball(x: 160, y: 190, radius: 4)
+func scene(_ ball: Ball?, brightness: Int = 0, club: Bool = false) -> [UInt8] {
+    var image = [UInt8](repeating: UInt8(40 + brightness), count: sw * sh)
+    if let ball {
+        for y in max(0, Int(ball.y - ball.radius - 1))...min(sh - 1, Int(ball.y + ball.radius + 1)) {
+            for x in max(0, Int(ball.x - ball.radius - 1))...min(sw - 1, Int(ball.x + ball.radius + 1)) {
+                if hypot(Double(x) - ball.x, Double(y) - ball.y) <= ball.radius { image[y * sw + x] = UInt8(min(255, 230 + brightness)) }
+            }
+        }
+    }
+    if club { for y in 165..<181 { for x in 115..<205 { image[y * sw + x] = 230 } } }
+    return image
+}
+var shot = ShotTracker(width: sw, height: sh, seed: origin)
+for i in 0..<12 { _ = shot.process(scene(origin), time: Double(i) / 240, frame: i) }
+check(shot.departureFrame == nil, "A stationary ball cannot produce a departure")
+for i in 12..<30 {
+    let ball = Ball(x: 160 + Double(i - 11) * 3, y: 190 - Double(i - 11) * 7, radius: 4)
+    _ = shot.process(scene(ball), time: Double(i) / 240, frame: i)
+}
+check(shot.departureFrame == 12 && shot.confirmedTrail.count == 18, "A consecutive visible flight must retain actual detections")
+let lost = shot.process(scene(nil), time: 30.0 / 240, frame: 30)
+check(lost.ball == nil && shot.stoppedReason == "ball_candidate_lost", "Missing image evidence must stop the trace")
+let afterLoss = shot.process(scene(Ball(x: 230, y: 50, radius: 4)), time: 31.0 / 240, frame: 31)
+check(afterLoss.ball == nil && shot.confirmedTrail.count == 18, "A lost ball cannot be silently reacquired or extrapolated")
+
+var occlusion = ShotTracker(width: sw, height: sh, seed: origin)
+_ = occlusion.process(scene(origin), time: 0, frame: 0)
+_ = occlusion.process(scene(nil, club: true), time: 1.0 / 240, frame: 1)
+for i in 2..<12 { _ = occlusion.process(scene(origin), time: Double(i) / 240, frame: i) }
+check(occlusion.departureFrame == nil && occlusion.confirmedTrail.isEmpty, "A club flash/occlusion must not become a flight")
+var flicker = ShotTracker(width: sw, height: sh, seed: origin)
+_ = flicker.process(scene(origin), time: 0, frame: 0)
+for i in 1..<12 { _ = flicker.process(scene(origin, brightness: i % 2 == 0 ? 20 : -20), time: Double(i) / 240, frame: i) }
+check(flicker.departureFrame == nil && flicker.stoppedReason == nil, "Uniform exposure changes must not create a flight")
+var timeGap = ShotTracker(width: sw, height: sh, seed: origin)
+_ = timeGap.process(scene(origin), time: 0, frame: 0)
+check(timeGap.process(scene(nil), time: 1, frame: 1).ball == nil && timeGap.stoppedReason == "source_time_gap", "Large source gaps must not be bridged")
+var emptySeed = ShotTracker(width: sw, height: sh, seed: origin)
+_ = emptySeed.process(scene(nil), time: 0, frame: 0)
+check(emptySeed.stoppedReason == "seed_not_distinct", "A flat patch cannot initialize ball tracking")
+print("PASS: visible departure, evidence-only loss, occlusion, exposure change, time gaps, invalid seed")
+
+// A real encoded fixture validates the reader, rotation mapping, and source timestamps together.
+let fixture = FileManager.default.temporaryDirectory.appendingPathComponent("shot-fixture-\(UUID().uuidString).mov")
+defer { try? FileManager.default.removeItem(at: fixture) }
+let writer = try AVAssetWriter(outputURL: fixture, fileType: .mov)
+let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: sw, AVVideoHeightKey: sh])
+input.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: Double(sh), ty: 0)
+let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+    kCVPixelBufferWidthKey as String: sw, kCVPixelBufferHeightKey as String: sh
+])
+writer.add(input); check(writer.startWriting(), "Fixture writer must start"); writer.startSession(atSourceTime: .zero)
+for i in 0..<60 {
+    while !input.isReadyForMoreMediaData && writer.status == .writing { Thread.sleep(forTimeInterval: 0.002) }
+    var buffer: CVPixelBuffer?
+    check(CVPixelBufferCreate(kCFAllocatorDefault, sw, sh, kCVPixelFormatType_32BGRA, nil, &buffer) == kCVReturnSuccess, "Pixel buffer allocation")
+    let pixels = scene(i < 12 ? origin : i < 30 ? Ball(x: 160 + Double(i - 11) * 3, y: 190 - Double(i - 11) * 7, radius: 4) : nil)
+    CVPixelBufferLockBaseAddress(buffer!, [])
+    let base = CVPixelBufferGetBaseAddress(buffer!)!.assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(buffer!)
+    for y in 0..<sh { for x in 0..<sw {
+        let p = y * row + x * 4, value = pixels[y * sw + x]
+        base[p] = value; base[p + 1] = value; base[p + 2] = value; base[p + 3] = 255
+    } }
+    CVPixelBufferUnlockBaseAddress(buffer!, [])
+    check(adaptor.append(buffer!, withPresentationTime: CMTime(value: Int64(i), timescale: 240)), "Fixture frame append")
+}
+input.markAsFinished()
+let done = DispatchSemaphore(value: 0)
+writer.finishWriting { done.signal() }
+check(done.wait(timeout: .now() + 30) == .success && writer.status == .completed, "Fixture movie completion")
+let geometry = ClipGeometry(rawSize: CGSize(width: sw, height: sh), transform: input.transform)
+let normalizedSeed = geometry.displayBall(origin, width: sw, height: sh)
+let report = try ShotClipAnalyzer.analyze(url: fixture, seedTime: 0, seed: normalizedSeed, cancellation: ShotCancellation()) { _ in }
+check(report.displayWidth == sh && report.displayHeight == sw, "Portrait metadata must orient the displayed frame")
+check(abs(report.decodedFPS - 240) < 0.2, "Encoded frame PTS must retain actual 240fps")
+check(report.departureFrame != nil && report.candidateCount >= 12, "Real encoded fixture must retain image evidence")
+check(report.observations.filter { $0.frame >= 31 }.allSatisfy { $0.ball == nil }, "Video loss must not generate invented points")
+let encoded = try JSONEncoder().encode(report)
+let decoded = try JSONDecoder().decode(ShotAnalysisReport.self, from: encoded)
+check(decoded.candidateCount == report.candidateCount, "Reports must be readable after export")
+print("PASS: encoded 240fps fixture, portrait transform, actual frame timestamps, loss, JSON round trip")

@@ -7,7 +7,11 @@ struct CameraProbeApp: App {
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
-            ProbeView(camera: camera)
+            TabView {
+                ShotLabView(camera: camera).tabItem { Label("샷 영상", systemImage: "figure.golf") }
+                ProbeView(camera: camera).disabled(camera.recording || camera.finishingRecording)
+                    .tabItem { Label("입력 검사", systemImage: "camera.metering.matrix") }
+            }
                 .preferredColorScheme(.dark)
                 .onAppear { UIApplication.shared.isIdleTimerDisabled = true; camera.setActive(true) }
                 .onChange(of: phase) { _, value in
@@ -88,7 +92,7 @@ private struct ProbeView: View {
     }
 }
 
-private struct CameraPreview: UIViewRepresentable {
+struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
     let rotation: Int
     let frame: ProbeFrame
@@ -108,7 +112,7 @@ private struct CameraPreview: UIViewRepresentable {
     }
 }
 
-private final class PreviewSurface: UIView {
+final class PreviewSurface: UIView {
     override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
     var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
     var observation = ProbeFrame()

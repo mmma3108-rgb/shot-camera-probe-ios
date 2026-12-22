@@ -1,0 +1,209 @@
+import SwiftUI
+import PhotosUI
+import CoreTransferable
+import UniformTypeIdentifiers
+
+struct ImportedShotMovie: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
+            let url = CameraProbe.shotFolder.appendingPathComponent("import_\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8)).\(ext)")
+            try FileManager.default.copyItem(at: received.file, to: url)
+            return ImportedShotMovie(url: url)
+        }
+    }
+}
+
+struct ShotLabView: View {
+    @ObservedObject var camera: CameraProbe
+    @StateObject private var review = ShotReviewModel()
+    @State private var selectedVideo: PhotosPickerItem?
+    @State private var filePicker = false
+    @State private var showTrail = true
+    private let playback = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
+    private var blocked: Bool { camera.recording || camera.finishingRecording || review.busy }
+
+    var body: some View {
+        GeometryReader { geometry in
+            if geometry.size.width > geometry.size.height {
+                HStack(spacing: 12) { scene; controls.frame(width: min(350, geometry.size.width * 0.4)) }.padding(10)
+            } else {
+                VStack(spacing: 8) { scene.frame(height: geometry.size.height * 0.44); controls }.padding(10)
+            }
+        }
+        .onAppear { camera.setReviewMode(review.url != nil); review.refreshClips() }
+        .onDisappear { review.playing = false; if !camera.recording { camera.setReviewMode(false) } }
+        .onChange(of: camera.shotVideoURL) { _, value in if let value { open(value) } }
+        .onChange(of: selectedVideo) { _, item in
+            guard let item else { return }
+            review.playing = false; review.busy = true; review.message = "선택한 영상을 기기로 가져오는 중…"
+            Task {
+                do {
+                    guard let movie = try await item.loadTransferable(type: ImportedShotMovie.self) else { throw ShotError.message("영상 가져오기 실패") }
+                    open(movie.url)
+                } catch { review.busy = false; review.message = error.localizedDescription }
+                selectedVideo = nil
+            }
+        }
+        .fileImporter(isPresented: $filePicker, allowedContentTypes: [.movie, .video]) { result in
+            do {
+                let source = try result.get(), access = source.startAccessingSecurityScopedResource()
+                defer { if access { source.stopAccessingSecurityScopedResource() } }
+                let destination = CameraProbe.shotFolder.appendingPathComponent("import_\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8)).\(source.pathExtension)")
+                try FileManager.default.copyItem(at: source, to: destination); open(destination)
+            } catch { review.message = error.localizedDescription }
+        }
+        .onReceive(playback) { _ in if review.playing && !review.busy {
+            if review.time >= review.duration - 1 / max(1, review.nominalFPS) { review.playing = false }
+            else { review.step(1) }
+        } }
+    }
+    @ViewBuilder private var scene: some View {
+        if review.url != nil {
+            ShotFrameView(review: review, showTrail: showTrail)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+        } else {
+            CameraPreview(session: camera.session, rotation: camera.rotationDegrees, frame: ProbeFrame())
+                .overlay(alignment: .topLeading) {
+                    Text("후면 · \(camera.details)\n실제 수신 \(camera.receivedFPS, specifier: "%.1f")fps")
+                        .font(.system(.caption, design: .monospaced)).padding(10).background(.black.opacity(0.7)).padding(8)
+                }
+                .overlay(alignment: .bottom) { if camera.recording {
+                    TimelineView(.periodic(from: .now, by: 0.2)) { context in
+                        Text("● 촬영 중 \(context.date.timeIntervalSince(camera.shotStarted ?? context.date), specifier: "%.1f")초 / 12초")
+                            .bold().padding(8).background(.red.opacity(0.8)).clipShape(Capsule()).padding(8)
+                    }
+                } }
+                .background(.black).clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+    }
+    private var controls: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("SHOT · 타격 장면과 공 이동").font(.title3.bold())
+                if review.url == nil { captureControls } else { reviewControls }
+                Text(review.url == nil ? camera.recordingMessage : review.message).font(.footnote).foregroundStyle(.mint)
+                if review.busy { ProgressView(value: review.progress) }
+                HStack {
+                    PhotosPicker(selection: $selectedVideo, matching: .videos) { Label("사진에서 영상", systemImage: "photo.on.rectangle") }
+                    Button("파일에서 영상") { filePicker = true }
+                }.buttonStyle(.bordered).font(.caption).disabled(blocked)
+                if let url = review.url {
+                    HStack {
+                        ShareLink(item: url) { Label("원본 공유", systemImage: "square.and.arrow.up") }
+                        if let reportURL = review.reportURL { ShareLink(item: reportURL) { Text("분석 공유") } }
+                    }.buttonStyle(.bordered).font(.caption)
+                    Button("새 촬영") { review.clear(); camera.shotVideoURL = nil; camera.setReviewMode(false) }
+                        .buttonStyle(.bordered).disabled(blocked)
+                }
+                Text("저장된 영상 \(review.clips.count)개").font(.headline)
+                ForEach(review.clips.prefix(6), id: \.self) { url in
+                    Button(url.lastPathComponent) { open(url) }.font(.caption).lineLimit(1).disabled(blocked)
+                }
+                Text("카메라를 고정하고 한 영상에 한 번 스윙하세요.\n민트색 점·선은 영상에서 찾은 이동 후보입니다. 공을 놓치면 표시가 끝납니다.\n파일 앱 → 나의 iPhone → Shot Camera Probe → ShotClips에 원본과 분석을 보관합니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+    private var captureControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("골퍼 뒤에서 공·클럽·날아갈 공간이 함께 보이게 맞춰 주세요.").font(.footnote)
+            HStack {
+                mode("1080p · 240", fps: 240, width: 1920)
+                mode("1080p · 120", fps: 120, width: 1920)
+                mode("4K · 120", fps: 120, width: 3840)
+            }.disabled(blocked || camera.configuring || camera.measuring)
+            Toggle("짧은 노출 · 1/2000초 요청", isOn: Binding(get: { camera.shortExposure }, set: { camera.change(shortExposure: $0) }))
+                .disabled(blocked || camera.configuring || camera.measuring).font(.footnote)
+            Text("노출 \(camera.exposureMs, specifier: "%.2f")ms · 어두우면 짧은 노출을 끄세요.").font(.caption).foregroundStyle(.secondary)
+            Button("영상 방향 90° 회전") { camera.change(rotate: true) }.buttonStyle(.bordered)
+                .disabled(blocked || camera.configuring || camera.measuring)
+            Button(camera.recording ? "촬영 끝내고 저장" : camera.finishingRecording ? "저장 중…" : "샷 촬영 시작 · 최대 12초") {
+                if camera.recording { camera.stopRecording() } else { camera.startRecording() }
+            }.buttonStyle(.borderedProminent).tint(camera.recording ? .red : .mint).foregroundStyle(.black)
+                .disabled(camera.finishingRecording || camera.configuring || camera.measuring || !camera.ready)
+            Text(camera.status).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private func mode(_ title: String, fps: Int, width: Int) -> some View {
+        Button(title) { camera.change(fps: fps, detection: false, maxWidth: width) }
+            .font(.caption2).buttonStyle(.bordered)
+            .tint(camera.requestedFPS == fps && camera.requestedWidth == width ? .mint : .gray)
+    }
+    private var reviewControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(review.time, specifier: "%.3f") / \(review.duration, specifier: "%.2f")초 · 영상 \(review.nominalFPS, specifier: "%.1f")fps")
+                .font(.system(.caption, design: .monospaced))
+            if review.duration > 0 {
+                Slider(value: Binding(get: { review.time }, set: { review.playing = false; review.seek($0) }),
+                       in: 0...max(0.001, review.duration - 1 / max(1, review.nominalFPS)), step: 1 / max(1, review.nominalFPS))
+            }
+            HStack {
+                Button("−1 프레임") { review.playing = false; review.step(-1) }
+                Button(review.playing ? "정지" : "느리게 보기") { review.playing.toggle() }
+                Button("+1 프레임") { review.playing = false; review.step(1) }
+            }.buttonStyle(.bordered).font(.caption)
+            if review.seed != nil {
+                Text("출발 전 공 지정: \(review.seedTime, specifier: "%.3f")초 · 주황 원을 공 테두리에 맞춰 주세요.").font(.caption)
+                Slider(value: $review.radius, in: 0.0015...0.025)
+                Button("공 이동 분석") { review.analyze() }
+                    .buttonStyle(.borderedProminent).tint(.mint).foregroundStyle(.black)
+            } else { Text("타격 전 공의 중심을 화면에서 한 번 터치하세요.").font(.footnote).bold() }
+            if let report = review.report {
+                Text("분석 영상 실측 \(report.decodedFPS, specifier: "%.1f")fps · \(report.analysisWidth)×\(report.analysisHeight)").font(.caption)
+                if let departure = report.departureTime {
+                    Button("공 출발 후보로 이동") { review.playing = false; review.seek(departure) }.buttonStyle(.bordered)
+                }
+                Toggle("이동 후보 표시", isOn: $showTrail).font(.caption)
+                Text("클럽 접촉 확정·속도·발사각은 아직 측정하지 않습니다.").font(.caption).foregroundStyle(.secondary)
+            }
+        }.disabled(review.busy)
+    }
+    private func open(_ url: URL) { camera.setReviewMode(true); review.load(url) }
+}
+
+private struct ShotFrameView: View {
+    @ObservedObject var review: ShotReviewModel
+    let showTrail: Bool
+    var body: some View {
+        GeometryReader { geometry in
+            let imageSize = review.image?.size ?? CGSize(width: 16, height: 9)
+            let scale = min(geometry.size.width / imageSize.width, geometry.size.height / imageSize.height)
+            let rect = CGRect(x: (geometry.size.width - imageSize.width * scale) / 2,
+                              y: (geometry.size.height - imageSize.height * scale) / 2,
+                              width: imageSize.width * scale, height: imageSize.height * scale)
+            ZStack {
+                Color.black
+                if let image = review.image {
+                    Image(uiImage: image).resizable().frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
+                }
+                Canvas { context, _ in
+                    if let seed = review.seed {
+                        let center = CGPoint(x: rect.minX + seed.x * rect.width, y: rect.minY + seed.y * rect.height)
+                        let radius = max(3, review.radius * rect.width)
+                        if abs(review.time - review.seedTime) <= 0.05 {
+                            context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)), with: .color(.orange), lineWidth: 2)
+                        }
+                    }
+                    if showTrail, let observations = review.report?.observations {
+                        var previous: (point: CGPoint, frame: Int)?
+                        for observation in observations where observation.time <= review.time + 0.0001 {
+                            guard let ball = observation.ball else { previous = nil; continue }
+                            let point = CGPoint(x: rect.minX + ball.x * rect.width, y: rect.minY + ball.y * rect.height)
+                            if let prior = previous, prior.frame + 1 == observation.frame {
+                                var path = Path(); path.move(to: prior.point); path.addLine(to: point)
+                                context.stroke(path, with: .color(.mint), lineWidth: 2)
+                            }
+                            context.fill(Path(ellipseIn: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)), with: .color(.mint))
+                            previous = (point, observation.frame)
+                        }
+                    }
+                }.allowsHitTesting(false)
+            }.contentShape(Rectangle())
+                .onTapGesture { point in if rect.contains(point), review.image != nil {
+                    review.select(x: (point.x - rect.minX) / rect.width, y: (point.y - rect.minY) / rect.height)
+                } }
+        }
+    }
+}

@@ -17,7 +17,7 @@ jobs:
       - name: Test timing and stationary detector
         run: |
           set -euo pipefail
-          swiftc -O App/BallDetector.swift App/ProbeMetrics.swift Tests/main.swift -o "$RUNNER_TEMP/probe-tests"
+          swiftc -O App/BallDetector.swift App/ProbeMetrics.swift App/ShotTracking.swift App/ShotRecorder.swift App/ShotAnalysis.swift Tests/main.swift -o "$RUNNER_TEMP/probe-tests"
           "$RUNNER_TEMP/probe-tests"
       - name: Build iPhone app without signing credentials
         run: |

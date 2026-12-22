@@ -48,6 +48,13 @@ final class CameraProbe: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     @Published var ready = false
     @Published var records = [URL]()
     @Published var lastResult = "아직 검사 결과가 없습니다"
+    @Published var requestedWidth = 1920
+    @Published var recording = false
+    @Published var finishingRecording = false
+    @Published var shotVideoURL: URL?
+    @Published var recordingMessage = "카메라를 골퍼 뒤에 고정하고 공과 클럽이 함께 보이게 촬영하세요."
+    @Published var shotStarted: Date?
+    private var reviewing = false
 
     private let captureQueue = DispatchQueue(label: "probe.capture", qos: .userInitiated)
     private let frameQueue = DispatchQueue(label: "probe.frames", qos: .userInitiated)
@@ -56,6 +63,8 @@ final class CameraProbe: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     private var camera: AVCaptureDevice?
     private var desiredActive = false
     private var fps = 120, rotation = 0
+    private var maximumWidth = 1920
+    private var recorder: ShotRecorder?
     private var detect = false, short = false
     private var formatName = ""
     private var detector = BallDetector()
@@ -77,7 +86,7 @@ final class CameraProbe: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         for name in [AVCaptureSession.wasInterruptedNotification, AVCaptureSession.runtimeErrorNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: session, queue: nil) { [weak self] note in
                 guard let self else { return }
-                self.frameQueue.async { self.finishTest("camera_interrupted_or_error") }
+                self.frameQueue.async { self.finishTest("camera_interrupted_or_error"); self.finishRecording(reason: "camera_interrupted_or_error") }
                 DispatchQueue.main.async {
                     self.status = "카메라 중단 · 앱을 다시 열거나 촬영 모드를 다시 선택하세요"
                     self.ready = false
@@ -89,11 +98,12 @@ final class CameraProbe: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
     func setActive(_ active: Bool) {
+        let active = active && !reviewing
         captureQueue.async { [self] in
             desiredActive = active
             if !active {
                 DispatchQueue.main.async { self.ready = false }
-                frameQueue.async { self.finishTest("app_backgrounded") }
+                frameQueue.async { self.finishTest("app_backgrounded"); self.finishRecording(reason: "capture_stopped") }
                 if session.isRunning { session.stopRunning() }
                 return
             }
@@ -111,22 +121,23 @@ final class CameraProbe: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         }
     }
 
-    func change(fps: Int? = nil, detection: Bool? = nil, shortExposure: Bool? = nil, rotate: Bool = false) {
-        guard !measuring && !configuring else { return }
-        if let fps { requestedFPS = fps }
+    func change(fps: Int? = nil, detection: Bool? = nil, shortExposure: Bool? = nil, rotate: Bool = false, maxWidth: Int? = nil) {
+        guard !measuring && !configuring && !recording && !finishingRecording else { return }
+        if let fps { requestedFPS = fps; requestedWidth = maxWidth ?? 1920 }
         if let detection { detectionEnabled = detection }
         if let shortExposure { self.shortExposure = shortExposure }
         if rotate {
             rotationDegrees = (rotationDegrees + 90) % 360
             UserDefaults.standard.set(rotationDegrees, forKey: "probe.rotation")
         }
-        let values = (requestedFPS, detectionEnabled, self.shortExposure, rotationDegrees)
+        let values = (requestedFPS, detectionEnabled, self.shortExposure, rotationDegrees, requestedWidth)
         configuring = true
         captureQueue.async {
             if self.session.isRunning { self.session.stopRunning() }
             self.output.setSampleBufferDelegate(nil, queue: nil)
             self.frameQueue.sync {
                 self.fps = values.0; self.detect = values.1; self.short = values.2; self.rotation = values.3
+                self.maximumWidth = values.4
             }
             if self.desiredActive && AVCaptureDevice.authorizationStatus(for: .video) == .authorized { self.configure() }
             else { DispatchQueue.main.async { self.configuring = false } }
@@ -143,18 +154,18 @@ final class CameraProbe: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         }
         let candidates = device.formats.filter { format in
             let dimensions = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-            return dimensions.width <= 1920 && dimensions.height <= 1080 && dimensions.width >= 640 &&
+            return dimensions.width == maximumWidth && dimensions.height == maximumWidth * 9 / 16 &&
                 format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= Double(fps) && $0.maxFrameRate >= Double(fps) }
         }
         let supported = [30, 60, 120, 240].filter { value in
             device.formats.contains { f in f.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= Double(value) && $0.maxFrameRate >= Double(value) } }
         }
         DispatchQueue.main.async { self.formatsDescription = "후면 지원 목록: " + supported.map(String.init).joined(separator: " / ") + " fps\n목록은 실제 수신 성공과 별도로 검증합니다." }
-        guard let format = candidates.min(by: { a, b in
+        guard let format = candidates.max(by: { a, b in
             let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
             let db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
             return Int(da.width) * Int(da.height) < Int(db.width) * Int(db.height)
-        }) else { publishError("이 카메라의 1080p 이하 형식에서 \(fps)fps를 지원하지 않습니다. 다른 모드를 선택하세요."); return }
+        }) else { publishError("이 카메라에서 요청한 해상도 / \(fps)fps 조합을 지원하지 않습니다. 다른 모드를 선택하세요."); return }
         do {
             session.beginConfiguration()
             defer { session.commitConfiguration() }
@@ -204,7 +215,7 @@ final class CameraProbe: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     }
 
     func startTest() {
-        guard !measuring && !configuring && ready else { return }
+        guard !measuring && !configuring && !recording && !finishingRecording && ready else { return }
         measuring = true; lastResult = "5초 검사 중 · 화면과 노출 수치를 확인하세요"
         frameQueue.async {
             self.test = FrameMetrics(); self.testStarted = ProcessInfo.processInfo.systemUptime
@@ -222,8 +233,9 @@ final class CameraProbe: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         let exposure = camera.map { CMTimeGetSeconds($0.exposureDuration) * 1000 } ?? 0
         let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
         lastDimensions = "\(width)×\(height)"
+        recorder?.append(sampleBuffer)
         var ball: Ball?
-        if detect {
+        if detect && recorder == nil {
             CVPixelBufferLockBaseAddress(buffer, .readOnly)
             if CVPixelBufferGetPlaneCount(buffer) >= 2,
                let yPlane = CVPixelBufferGetBaseAddressOfPlane(buffer, 0),
@@ -269,6 +281,48 @@ final class CameraProbe: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
 
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         live.reportedDrops += 1; if test != nil { test?.reportedDrops += 1 }
+        recorder?.dropped()
+    }
+
+    func setReviewMode(_ value: Bool) { reviewing = value; setActive(!value) }
+
+    func startRecording() {
+        guard ready && !configuring && !measuring && !recording && !finishingRecording else { return }
+        recording = true; shotStarted = Date(); shotVideoURL = nil
+        recordingMessage = "촬영 중 · 한 번 스윙한 뒤 저장을 누르세요. 최대 12초 후 자동 저장합니다."
+        frameQueue.async {
+            let url = Self.shotFolder.appendingPathComponent("shot_\(Int(Date().timeIntervalSince1970))_\(UUID().uuidString.prefix(8)).mov")
+            let recorder = ShotRecorder(url: url, fps: self.fps, mode: self.maximumWidth > 1920 ? "4K120" : "HD\(self.fps)", format: self.formatName)
+            self.recorder = recorder
+            self.frameQueue.asyncAfter(deadline: .now() + 12) {
+                if self.recorder === recorder { self.finishRecording(reason: "completed_12_seconds") }
+            }
+        }
+    }
+    func stopRecording() {
+        guard recording else { return }
+        recording = false; finishingRecording = true
+        frameQueue.async { self.finishRecording(reason: "manual_stop") }
+    }
+    private func finishRecording(reason: String) {
+        guard let recorder else { return }; self.recorder = nil
+        DispatchQueue.main.async { self.recording = false; self.finishingRecording = true; self.recordingMessage = "원본 영상 저장 중…" }
+        recorder.finish(reason: reason) { result in
+            DispatchQueue.main.async {
+                self.finishingRecording = false; self.shotStarted = nil
+                switch result {
+                case .success(let url):
+                    self.recordingMessage = "저장 완료 · 기록 \(recorder.summary.writtenFrames)프레임 / 저장 누락 \(recorder.summary.encoderBackpressure) / 입력 누락 \(recorder.summary.sourceReportedDrops)"
+                    self.shotVideoURL = url
+                case .failure(let error): self.recordingMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+    static var shotFolder: URL {
+        let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ShotClips")
+        try? FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        return path
     }
 
     private func finishTest(_ completion: String) {
