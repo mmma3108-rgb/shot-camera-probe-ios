@@ -16,19 +16,24 @@ final class ShotReviewModel: ObservableObject {
     @Published var message = "촬영하거나 저장된 샷 영상을 불러오세요."
     @Published var report: ShotAnalysisReport?
     @Published var reportURL: URL?
+    @Published var captureSummary: ShotCaptureSummary?
     @Published var clips = [URL]()
     @Published var playing = false
+    @Published var loadingFrame = false
+    @Published var zoom = 1.0
     private let queue = DispatchQueue(label: "shot.review", qos: .userInitiated)
     private let imageQueue = DispatchQueue(label: "shot.images", qos: .userInitiated)
     private var cancellation = ShotCancellation()
+    private var imageCancellation = ShotCancellation()
     private var sessionID = UUID(), seekID = UUID()
 
     init() { refreshClips() }
 
     func clear() {
-        cancellation.cancel(); sessionID = UUID(); seekID = UUID()
-        url = nil; image = nil; report = nil; reportURL = nil; seed = nil; time = 0; duration = 0; playing = false; busy = false
+        cancellation.cancel(); imageCancellation.cancel(); sessionID = UUID(); seekID = UUID()
+        url = nil; image = nil; report = nil; reportURL = nil; captureSummary = nil; seed = nil; time = 0; duration = 0; playing = false; busy = false
         message = "골퍼 뒤에서 공과 클럽이 보이도록 카메라를 고정하세요."
+        loadingFrame = false; zoom = 1
     }
     func load(_ url: URL) {
         clear(); self.url = url; busy = true; message = "영상 여는 중…"
@@ -40,13 +45,25 @@ final class ShotReviewModel: ObservableObject {
                 let duration = CMTimeGetSeconds(asset.duration)
                 guard duration.isFinite && duration > 0 && duration <= 120 else { throw ShotError.message("2분 이하의 샷 영상을 선택하세요.") }
                 let generator = AVAssetImageGenerator(asset: asset); generator.appliesPreferredTrackTransform = true
-                generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
-                let cg = try generator.copyCGImage(at: .zero, actualTime: nil)
-                let image = UIImage(cgImage: cg), fps = Double(track.nominalFrameRate)
+                generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .positiveInfinity
+                var actualTime = CMTime.zero
+                let cg = try generator.copyCGImage(at: .zero, actualTime: &actualTime)
+                let image = UIImage(cgImage: cg), fps = Double(track.nominalFrameRate), initialTime = CMTimeGetSeconds(actualTime)
+                let savedURL = url.deletingPathExtension().appendingPathExtension("analysis.json")
+                let saved = (try? Data(contentsOf: savedURL)).flatMap { try? JSONDecoder().decode(ShotAnalysisReport.self, from: $0) }
+                let captureURL = url.deletingPathExtension().appendingPathExtension("capture.json")
+                let capture = (try? Data(contentsOf: captureURL)).flatMap { try? JSONDecoder().decode(ShotCaptureSummary.self, from: $0) }
                 DispatchQueue.main.async {
                     guard self.sessionID == id else { return }
                     self.image = image; self.duration = duration; self.nominalFPS = fps > 0 ? fps : 30
+                    self.time = initialTime.isFinite ? initialTime : 0
                     self.busy = false; self.message = "타격 전 공이 보이는 프레임으로 이동한 뒤 공의 중심을 한 번 터치하세요."
+                    self.captureSummary = capture
+                    if let saved, saved.sourceFile == url.lastPathComponent {
+                        self.report = saved; self.reportURL = savedURL; self.seed = saved.manualOrigin
+                        self.seedTime = saved.seedTime; self.radius = saved.manualOrigin.radius
+                        self.message = Self.resultText(saved)
+                    }
                     self.refreshClips()
                 }
             } catch { DispatchQueue.main.async { if self.sessionID == id { self.busy = false; self.message = error.localizedDescription } } }
@@ -56,20 +73,24 @@ final class ShotReviewModel: ObservableObject {
         guard let url, !busy else { return }
         time = min(max(0, value), max(0, duration - 1 / max(1, nominalFPS)))
         let requestedTime = time, id = UUID(), session = sessionID
-        seekID = id
+        seekID = id; loadingFrame = true
+        imageCancellation.cancel(); imageCancellation = ShotCancellation()
+        let token = imageCancellation, frameDuration = 1 / max(1, nominalFPS)
         imageQueue.async {
-            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-            generator.appliesPreferredTrackTransform = true
-            generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
-            var actualTime = CMTime.zero
             do {
+                try token.check()
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                generator.appliesPreferredTrackTransform = true
+                let tolerance = CMTime(seconds: frameDuration * 0.49, preferredTimescale: 60000)
+                generator.requestedTimeToleranceBefore = tolerance; generator.requestedTimeToleranceAfter = tolerance
+                var actualTime = CMTime.zero
                 let cg = try generator.copyCGImage(at: CMTime(seconds: requestedTime, preferredTimescale: 60000), actualTime: &actualTime)
                 let image = UIImage(cgImage: cg), actual = CMTimeGetSeconds(actualTime)
                 DispatchQueue.main.async {
                     guard self.sessionID == session && self.seekID == id else { return }
-                    self.image = image; if actual.isFinite { self.time = actual }
+                    self.image = image; self.loadingFrame = false; if actual.isFinite { self.time = actual }
                 }
-            } catch { DispatchQueue.main.async { if self.sessionID == session && self.seekID == id { self.playing = false; self.message = "이 프레임을 열 수 없습니다. 한 프레임 이동해 보세요." } } }
+            } catch { DispatchQueue.main.async { if self.sessionID == session && self.seekID == id { self.loadingFrame = false; self.playing = false; self.message = "이 프레임을 열 수 없습니다. 한 프레임 이동해 보세요." } } }
         }
     }
     func step(_ delta: Int) {
@@ -82,14 +103,14 @@ final class ShotReviewModel: ObservableObject {
         } else { seek(time + Double(delta) / max(1, nominalFPS)) }
     }
     func select(x: Double, y: Double) {
-        guard !busy, !playing else { return }
+        guard !busy, !playing, !loadingFrame else { return }
         seed = Ball(x: x, y: y, radius: radius); seedTime = time; report = nil; reportURL = nil
         message = "공을 지정했습니다. 원 크기를 공에 맞춘 뒤 ‘공 이동 분석’을 누르세요."
     }
     func analyze() {
-        guard let url, let seed, !busy else { return }
+        guard let url, let seed, !busy, !loadingFrame else { return }
         playing = false; busy = true; progress = 0; report = nil; reportURL = nil
-        seekID = UUID(); cancellation.cancel(); cancellation = ShotCancellation()
+        seekID = UUID(); imageCancellation.cancel(); cancellation.cancel(); cancellation = ShotCancellation()
         let token = cancellation, session = sessionID, start = seedTime
         let selected = Ball(x: seed.x, y: seed.y, radius: radius)
         message = "선택한 프레임부터 최대 8초의 실제 영상 프레임을 분석합니다…"

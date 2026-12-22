@@ -54,7 +54,7 @@ struct ShotLabView: View {
                 try FileManager.default.copyItem(at: source, to: destination); open(destination)
             } catch { review.message = error.localizedDescription }
         }
-        .onReceive(playback) { _ in if review.playing && !review.busy {
+        .onReceive(playback) { _ in if review.playing && !review.busy && !review.loadingFrame {
             if review.time >= review.duration - 1 / max(1, review.nominalFPS) { review.playing = false }
             else { review.step(1) }
         } }
@@ -94,6 +94,11 @@ struct ShotLabView: View {
                         ShareLink(item: url) { Label("원본 공유", systemImage: "square.and.arrow.up") }
                         if let reportURL = review.reportURL { ShareLink(item: reportURL) { Text("분석 공유") } }
                     }.buttonStyle(.bordered).font(.caption)
+                    if let capture = review.captureSummary {
+                        Text("저장 실측 \(capture.writtenFPS, specifier: "%.1f")fps · 입력 누락 \(capture.sourceReportedDrops) · 저장 누락 \(capture.encoderBackpressure)")
+                            .font(.caption).foregroundStyle(.secondary)
+                        ShareLink(item: url.deletingPathExtension().appendingPathExtension("capture.json")) { Text("촬영 정보 공유") }.font(.caption)
+                    }
                     Button("새 촬영") { review.clear(); camera.shotVideoURL = nil; camera.setReviewMode(false) }
                         .buttonStyle(.bordered).disabled(blocked)
                 }
@@ -149,7 +154,10 @@ struct ShotLabView: View {
                 Slider(value: $review.radius, in: 0.0015...0.025)
                 Button("공 이동 분석") { review.analyze() }
                     .buttonStyle(.borderedProminent).tint(.mint).foregroundStyle(.black)
+                    .disabled(review.loadingFrame)
             } else { Text("타격 전 공의 중심을 화면에서 한 번 터치하세요.").font(.footnote).bold() }
+            Text("화면 확대 \(review.zoom, specifier: "%.1f")배 · 확대한 화면은 밀어서 이동").font(.caption)
+            Slider(value: $review.zoom, in: 1...6)
             if let report = review.report {
                 Text("분석 영상 실측 \(report.decodedFPS, specifier: "%.1f")fps · \(report.analysisWidth)×\(report.analysisHeight)").font(.caption)
                 if let departure = report.departureTime {
@@ -168,12 +176,20 @@ private struct ShotFrameView: View {
     let showTrail: Bool
     var body: some View {
         GeometryReader { geometry in
+            ScrollView([.horizontal, .vertical]) {
+                frameContent(size: CGSize(width: geometry.size.width * review.zoom, height: geometry.size.height * review.zoom))
+                    .frame(width: geometry.size.width * review.zoom, height: geometry.size.height * review.zoom)
+            }.background(.black)
+                .overlay(alignment: .topTrailing) { if review.loadingFrame { ProgressView().padding(10).background(.black.opacity(0.6)) } }
+        }
+    }
+    private func frameContent(size: CGSize) -> some View {
             let imageSize = review.image?.size ?? CGSize(width: 16, height: 9)
-            let scale = min(geometry.size.width / imageSize.width, geometry.size.height / imageSize.height)
-            let rect = CGRect(x: (geometry.size.width - imageSize.width * scale) / 2,
-                              y: (geometry.size.height - imageSize.height * scale) / 2,
+            let scale = min(size.width / imageSize.width, size.height / imageSize.height)
+            let rect = CGRect(x: (size.width - imageSize.width * scale) / 2,
+                              y: (size.height - imageSize.height * scale) / 2,
                               width: imageSize.width * scale, height: imageSize.height * scale)
-            ZStack {
+            return ZStack {
                 Color.black
                 if let image = review.image {
                     Image(uiImage: image).resizable().frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
@@ -204,6 +220,5 @@ private struct ShotFrameView: View {
                 .onTapGesture { point in if rect.contains(point), review.image != nil {
                     review.select(x: (point.x - rect.minX) / rect.width, y: (point.y - rect.minY) / rect.height)
                 } }
-        }
     }
 }
