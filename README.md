@@ -68,6 +68,8 @@ AltStore **Classic**을 사용합니다. AltStore PAL/App Store/TestFlight 배�
 
 ## 검증 상태
 
+2026-12-22, 커밋 `e7c2b00`의 [샷 영상 버전 Mac 빌드](https://github.com/mmma3108-rgb/shot-camera-probe-ios/actions/runs/51011864248)에서 정지·출발·가림·노출 변화·추적 끊김 검사, 인코딩한 240fps 가상 영상의 방향·시간·JSON 검사, iPhone용 arm64 Release 빌드가 통과했습니다. 새 버전의 실제 iPhone 17 Pro 촬영 처리율과 실제 공 검출 정확도는 아직 측정하지 않았습니다.
+
 2026-12-04, 커밋 `459a91b`의 [GitHub Mac 빌드](https://github.com/mmma3108-rgb/shot-camera-probe-ios/actions/runs/47300747259)에서 시간 계산·정지 후보 테스트와 iPhone용 arm64 Release 빌드가 통과했습니다. 이후 사용자가 아이폰 설치와 실제 수신 240fps를 확인했습니다. 실제 공 판별 정확도는 별도 검증이 필요합니다.
 
 ## 근거
