@@ -39,6 +39,7 @@ final class ShotRecorder {
             if writer == nil {
                 let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
                 let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+                writer.movieTimeScale = 60000
                 let settings: [String: Any] = [
                     AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: w, AVVideoHeightKey: h,
                     AVVideoCompressionPropertiesKey: [
@@ -50,6 +51,7 @@ final class ShotRecorder {
                 ]
                 guard writer.canApply(outputSettings: settings, forMediaType: .video) else { throw ShotError.message("이 모드의 HEVC 저장을 지원하지 않습니다. 다른 모드를 선택하세요.") }
                 let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+                input.mediaTimeScale = 60000
                 input.expectsMediaDataInRealTime = true
                 guard writer.canAdd(input) else { throw ShotError.message("영상 저장 입력 구성 실패") }
                 writer.add(input)

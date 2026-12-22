@@ -77,7 +77,9 @@ print("PASS: visible departure, evidence-only loss, occlusion, exposure change, 
 let fixture = FileManager.default.temporaryDirectory.appendingPathComponent("shot-fixture-\(UUID().uuidString).mov")
 defer { try? FileManager.default.removeItem(at: fixture) }
 let writer = try AVAssetWriter(outputURL: fixture, fileType: .mov)
+writer.movieTimeScale = 60000
 let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: sw, AVVideoHeightKey: sh])
+input.mediaTimeScale = 60000
 input.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: Double(sh), ty: 0)
 let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
     kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -106,7 +108,7 @@ let geometry = ClipGeometry(rawSize: CGSize(width: sw, height: sh), transform: i
 let normalizedSeed = geometry.displayBall(origin, width: sw, height: sh)
 let report = try ShotClipAnalyzer.analyze(url: fixture, seedTime: 0, seed: normalizedSeed, cancellation: ShotCancellation()) { _ in }
 check(report.displayWidth == sh && report.displayHeight == sw, "Portrait metadata must orient the displayed frame")
-check(abs(report.decodedFPS - 240) < 0.2, "Encoded frame PTS must retain actual 240fps")
+check(abs(report.decodedFPS - 240) < 0.2, "Encoded frame PTS must retain actual 240fps; got \(report.decodedFPS), \(report.observations.count) frames, \(report.observations.first!.time)...\(report.observations.last!.time)")
 check(report.departureFrame != nil && report.candidateCount >= 12, "Real encoded fixture must retain image evidence")
 check(report.observations.filter { $0.frame >= 31 }.allSatisfy { $0.ball == nil }, "Video loss must not generate invented points")
 let encoded = try JSONEncoder().encode(report)
