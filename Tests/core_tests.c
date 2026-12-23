@@ -97,6 +97,11 @@ int main(void){
     }
     CHECK(sb_ambiguous(t),"identify equally supported tails after a common flight");
     n=sb_path(t,NULL,0);CHECK(n>=2&&n<=4,"preserve the common observed prefix while withholding ambiguous tails");sb_destroy(t);
+    t=sb_create(W,H,160,190,4,0);blank();circle(160,190,4,230);sb_process(t,image,0,0);
+    sb_recovery_reset(t);blank();sb_recovery_candidates(t,image,0.1,1,0,0,0,points,128);
+    circle(172,155,3,230);n=sb_recovery_candidates(t,image,0.12,2,172,155,12,points,128);
+    int found=0;for(int i=0;i<n;i++)found|=hypot(points[i].x-172,points[i].y-155)<1;
+    CHECK(found,"recovery exports local candidates backed by actual image pixels");sb_destroy(t);
     puts("PASS: native seed fitting, evidence-only tracking, elongated ball/club separation, ambiguity, exposure, setup failure");
     puts("PASS: manual shadow geometry, shrinking-ball direction gate, oblique curved launch, ambiguous tail prefix");
     return 0;

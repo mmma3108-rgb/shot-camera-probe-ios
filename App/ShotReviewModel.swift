@@ -193,7 +193,7 @@ final class ShotReviewModel: ObservableObject {
         switch report.stopReason {
         case "seed_not_distinct": reason = "처음 공의 대비가 부족합니다. 공 위치·원 크기·밝기를 확인하세요."
         case "camera_or_scene_moved": reason = "화면의 움직임이 커서 추적을 중단했습니다. 카메라를 고정해 주세요."
-        case "ball_candidate_lost": reason = "공 후보를 놓친 지점에서 표시를 멈췄습니다."
+        case "ball_candidate_lost": reason = report.estimatedCount > 0 || report.reacquiredCount > 0 ? "관측 누락 구간에 짧은 추정·재추적을 적용했습니다." : "공 후보를 놓친 지점에서 표시를 멈췄습니다."
         case "ambiguous_candidates": reason = "비슷한 후보가 여러 개라 표시를 멈췄습니다."
         case "departure_without_visible_ball": reason = "공이 사라졌지만 이어지는 공 후보를 확인하지 못했습니다."
         case "source_time_gap": reason = "프레임 시간 간격이 커서 표시를 멈췄습니다."
@@ -201,7 +201,16 @@ final class ShotReviewModel: ObservableObject {
         }
         let title = report.departureTime.map { String(format: "공 출발 후보 %.3f초 · 이동 후보 %d점", $0, report.candidateCount) } ?? "출발 후보 없음"
         let origin = report.resolvedOrigin == nil ? "초기 공을 확인하지 못했습니다." : report.automaticOrigin == true ? "초기 공 중심·크기 자동 보정 완료" : "지정한 공 크기로 분석했습니다."
-        let forecast = report.predictionEnabled == true ? "\n주황 점선: 짧은 추정 \(report.estimatedCount)점 · 재추적 후보 \(report.reacquiredCount)점\n추정은 오차·시간·화면 경계 한도에서 끝납니다. 낙하지점 예측은 아닙니다." : ""
+        let predictionStatus: String
+        switch report.predictionStopReason {
+        case "insufficient_observations": predictionStatus = "예측에 쓸 안정된 관측이 부족합니다."
+        case "unsafe_or_insufficient_observations": predictionStatus = "모호함·화면 움직임 또는 관측 부족으로 예측을 보류했습니다."
+        case "scene_changed": predictionStatus = "화면 움직임이 커서 추정을 멈췄습니다."
+        case "outside_image": predictionStatus = "화면 경계에서 추정을 멈췄습니다."
+        case "uncertainty_or_horizon": predictionStatus = "오차·시간 한도에서 추정을 멈췄습니다."
+        default: predictionStatus = "검증된 범위 안에서 짧게 추정했습니다."
+        }
+        let forecast = report.predictionEnabled == true ? "\n주황 점선: 추정 \(report.estimatedCount)점 · 재추적 후보 \(report.reacquiredCount)점\n" + predictionStatus + " 낙하지점 예측은 아닙니다." : ""
         return title + "\n" + origin + "\n" + reason + forecast + "\n표시된 후보가 실제 공인지는 원본과 비교해 주세요."
     }
 }

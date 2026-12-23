@@ -25,7 +25,9 @@ int main(void){
     for(int i=0;i<8;i++)p[i]=(SBPoint){i,i/30.0,100+i*2,220-i*3,2,4,4,0,1};
     CHECK(sf_fit(p,8,640,480,&m),"basic model");
     SBPoint candidates[3];double t=p[7].time+0.05;CHECK(sf_at(&m,t,&e),"short estimate");
-    candidates[0]=e.point;candidates[0].x+=50;candidates[1]=e.point;
+    candidates[0]=e.point;
+    CHECK(sf_match(&m,t,candidates,1)==-1,"predicted coordinates cannot be reused as image candidates");
+    candidates[0].x+=50;candidates[0].frame=10;candidates[1]=e.point;candidates[1].frame=10;
     CHECK(sf_match(&m,t,candidates,2)==1,"reject distant distraction");
     candidates[0]=candidates[1];candidates[0].x+=0.1;
     CHECK(sf_match(&m,t,candidates,2)==-1,"ambiguous candidates are not reacquired");

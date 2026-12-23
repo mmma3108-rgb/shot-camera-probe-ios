@@ -7,7 +7,7 @@ static double bound(double x,double a,double b){return mx(a,mn(b,x));}
 int sf_fit(const SBPoint *p,int count,int width,int height,SFForecast *m){
     if(!m)return 0;memset(m,0,sizeof(*m));
     if(!p||count<5||width<8||height<8)return 0;
-    for(int i=0;i<count;i++)if(!isfinite(p[i].x)||!isfinite(p[i].y)||!isfinite(p[i].time)||
+    for(int i=0;i<count;i++)if(p[i].frame<0||!isfinite(p[i].x)||!isfinite(p[i].y)||!isfinite(p[i].time)||
         p[i].x<0||p[i].x>=width||p[i].y<0||p[i].y>=height||!isfinite(p[i].minor)||p[i].minor<=0||
         !isfinite(p[i].radius)||p[i].radius<=0||!isfinite(p[i].major)||p[i].major<p[i].minor||
         (i>0&&(p[i].time<=p[i-1].time||p[i].frame<=p[i-1].frame)))return 0;
@@ -22,10 +22,11 @@ int sf_fit(const SBPoint *p,int count,int width,int height,SFForecast *m){
     }
     if(den<1e-10)return 0;
     double span=last.time-p[count-3].time;
+    if(span<1e-5)return 0;
     double vx=0.75*(last.x-p[count-3].x)/span+0.25*sx/den;
     double vy=0.75*(last.y-p[count-3].y)/span+0.25*sy/den;
     double speed=hypot(vx,vy),footprint=mx(1.2,last.minor*0.3);
-    if(speed<2||hypot(last.x-p[start].x,last.y-p[start].y)<mx(3,footprint*2))return 0;
+    if(!isfinite(speed)||speed<2||hypot(last.x-p[start].x,last.y-p[start].y)<mx(3,footprint*2))return 0;
     double totalx=last.x-p[start].x,totaly=last.y-p[start].y;
     if((vx*totalx+vy*totaly)/(speed*hypot(totalx,totaly))<0.9)return 0;
     double residual=0;
@@ -51,7 +52,7 @@ int sf_at(const SFForecast *m,double time,SFEstimate *r){
     double integral=-m->tau*expm1(-h/m->tau),speed=hypot(m->vx,m->vy);
     r->uncertainty=m->noise*(1+h/0.12)+speed*0.6*h*h;
     if(r->uncertainty>m->limit||speed*integral>hypot(m->width,m->height)*0.08){r->reason=3;return 0;}
-    r->point=m->origin;r->point.time=time;r->point.x+=m->vx*integral;r->point.y+=m->vy*integral;
+    r->point=m->origin;r->point.frame=-1;r->point.time=time;r->point.x+=m->vx*integral;r->point.y+=m->vy*integral;
     if(r->point.x<1||r->point.y<1||r->point.x>=m->width-1||r->point.y>=m->height-1){r->reason=4;return 0;}
     r->reason=0;return 1;
 }
@@ -59,7 +60,7 @@ int sf_match(const SFForecast *m,double time,const SBPoint *p,int count){
     SFEstimate e;if(!p||count<1||!sf_at(m,time,&e))return -1;
     double best=1e9,second=1e9;int index=-1;
     for(int i=0;i<count;i++){
-        if(!isfinite(p[i].x)||!isfinite(p[i].y)||!isfinite(p[i].minor)||!isfinite(p[i].major)||p[i].minor<=0||p[i].major<p[i].minor||
+        if(p[i].frame<0||!isfinite(p[i].time)||fabs(p[i].time-time)>1e-5||!isfinite(p[i].x)||!isfinite(p[i].y)||!isfinite(p[i].minor)||!isfinite(p[i].major)||p[i].minor<=0||p[i].major<p[i].minor||
             p[i].minor>mx(4,m->origin.minor*1.8)||p[i].major>mx(10,m->origin.major*1.7))continue;
         double error=hypot(p[i].x-e.point.x,p[i].y-e.point.y);
         double dx=p[i].x-m->origin.x,dy=p[i].y-m->origin.y;

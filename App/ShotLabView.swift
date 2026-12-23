@@ -224,16 +224,18 @@ private struct ShotFrameView: View {
                     }
                     if showTrail, let observations = review.report?.observations {
                         var previous: (point: CGPoint, frame: Int, estimated: Bool)?
+                        var forecastPath = Path(), forecastOpen = false
                         for observation in observations where observation.time <= review.time + 0.0001 {
-                            guard let ball = observation.ball ?? observation.estimatedBall else { previous = nil; continue }
+                            guard let ball = observation.ball ?? observation.estimatedBall else { previous = nil; forecastOpen = false; continue }
                             let estimated = observation.ball == nil
                             let point = CGPoint(x: rect.minX + ball.x * rect.width, y: rect.minY + ball.y * rect.height)
                             if let prior = previous, prior.frame + 1 == observation.frame, observation.connectFromPrevious != false {
                                 var path = Path(); path.move(to: prior.point); path.addLine(to: point)
                                 if estimated || prior.estimated {
-                                    context.stroke(path, with: .color(.orange), style: StrokeStyle(lineWidth: 2, dash: [4, 4]))
-                                } else { context.stroke(path, with: .color(.mint), lineWidth: 2) }
-                            }
+                                    if !forecastOpen { forecastPath.move(to: prior.point) }
+                                    forecastPath.addLine(to: point); forecastOpen = true
+                                } else { forecastOpen = false; context.stroke(path, with: .color(.mint), lineWidth: 2) }
+                            } else { forecastOpen = false }
                             if !estimated { context.fill(Path(ellipseIn: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)), with: .color(.mint)) }
                             if !estimated, abs(observation.time - review.time) < 0.5 / max(1, review.nominalFPS),
                                let major = observation.major, let minor = observation.minor, let angle = observation.angle {
@@ -246,6 +248,7 @@ private struct ShotFrameView: View {
                             }
                             previous = (point, observation.frame, estimated)
                         }
+                        context.stroke(forecastPath, with: .color(.orange), style: StrokeStyle(lineWidth: 2, dash: [4, 4]))
                     }
                 }.allowsHitTesting(false)
                 if review.atOriginFrame, !review.busy, !review.loadingFrame, let seed = review.seed {

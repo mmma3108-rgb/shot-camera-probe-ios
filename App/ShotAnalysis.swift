@@ -15,7 +15,7 @@ struct ShotAnalysisReport: Codable {
     var departureFrame: Int?
     var stopReason: String
     var impactMeaning = "ball_departure_candidate; physical club contact is not classified"
-    var pointMeaning = "image-supported bright-object candidates; not verified semantic golf-ball detections"
+    var pointMeaning = "ball: image-supported candidates; estimatedBall: bounded image-plane forecast, never an observed detection; not verified semantic golf-ball detections"
     var fieldAccuracy = "NOT_TESTED"
     var resolvedOrigin: Ball?
     var automaticOrigin: Bool?
