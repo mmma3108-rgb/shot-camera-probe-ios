@@ -25,7 +25,7 @@ final class ShotGapEstimator {
             if model.valid != 0 {
                 var estimate = SFEstimate()
                 if sf_at(&model, observation.time, &estimate) != 0 {
-                    output.connectFromPrevious = hypot(p.x - estimate.point.x, p.y - estimate.point.y) <= estimate.uncertainty
+                    output.connectFromPrevious = hypot(p.x - estimate.point.x, p.y - estimate.point.y) <= max(2, min(estimate.uncertainty, p.minor * 0.5))
                 } else { output.connectFromPrevious = false }
             }
             append(p); model = SFForecast(); pending.removeAll(); disabled = false
@@ -62,6 +62,10 @@ final class ShotGapEstimator {
             if confirmed != 0 {
                 for candidate in pending {
                     let p = candidate.point, i = candidate.index
+                    if i == pending.first?.index, let predicted = results[i].estimatedBall {
+                        // Preserve the observed point but leave a break instead of drawing a correction kink.
+                        results[i].connectFromPrevious = hypot(p.x - predicted.x, p.y - predicted.y) <= max(2, p.minor * 0.5)
+                    }
                     results[i].ball = Ball(x: p.x, y: p.y, radius: p.radius)
                     results[i].estimatedBall = nil; results[i].predictionUncertainty = nil
                     results[i].phase = "reacquired_candidate"; results[i].major = p.major

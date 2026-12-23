@@ -487,10 +487,11 @@ int sb_recovery_candidates(SBTracker *t,const uint8_t *g,double time,int frame,d
         Candidate candidates[SB_CANDIDATES];
         // In a tightly forecast-gated ROI, a ball may change from brighter to darker
         // than the background (for example a yellow ball entering a bright sky).
-        double polarity=t->seed_polarity;t->seed_polarity=-1;
+        double polarity=t->seed_polarity;int beams=t->beam_count;t->seed_polarity=-1;t->beam_count=0;
         count=extract(t,g,offset,reference_offset,clampi((int)floor(x-radius),0,t->w-1),clampi((int)floor(y-radius),0,t->h-1),
                       clampi((int)ceil(x+radius),0,t->w-1),clampi((int)ceil(y+radius),0,t->h-1),candidates);
-        t->seed_polarity=polarity;
+        // Recovery ranks only current pixels in the predicted ROI, never a finalized future path.
+        t->seed_polarity=polarity;t->beam_count=beams;
         count=clampi(count,0,capacity);
         for(int i=0;i<count;i++){out[i]=candidates[i].p;out[i].time=time;}
     }

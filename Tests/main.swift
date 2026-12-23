@@ -182,3 +182,14 @@ check(projectedTail.allSatisfy { $0.ball == nil && $0.estimatedBall!.y < lastObs
 let observedOnly = try ShotClipAnalyzer.analyze(url: fixture, seedTime: 0, seed: normalizedSeed, cancellation: ShotCancellation(), enablePrediction: false) { _ in }
 check(observedOnly.estimatedCount == 0 && observedOnly.candidateCount == report.candidateCount, "Prediction can be disabled without changing baseline detections")
 print("PASS: duplicate-image recovery, portrait forecast direction, observed-only fallback")
+let offsetRecovery = ShotGapEstimator(width: 640, height: 480)
+for i in 0..<8 { offsetRecovery.process(measured(i)) { _ in [] } }
+for i in 8...14 {
+    offsetRecovery.process(ShotObservation(frame: i, time: Double(i) / 30, ball: nil, phase: "ball_candidate_lost")) { estimate in
+        guard i >= 12, var p = estimate?.point else { return [] }
+        p.frame = Int32(i); p.x += 3; return [p]
+    }
+}
+check(offsetRecovery.results[12].phase == "reacquired_candidate" && offsetRecovery.results[12].connectFromPrevious == false,
+      "Reacquisition keeps image evidence without forcing a correction kink onto the forecast")
+print("PASS: no forced visual connector when an observed reappearance differs from the forecast")
