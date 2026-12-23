@@ -277,7 +277,7 @@ static int continuous_motion(Motion m,SBPoint last,SBPoint p,double *cost){
 static int same_path(const SBTracker *t,Beam a,Beam b){
     int an=a.node,bn=b.node,overlap=0;
     while(an>=0&&bn>=0){SBPoint x=t->nodes[an].point,y=t->nodes[bn].point;
-        if(x.frame==y.frame){if(hypot(x.x-y.x,x.y-y.y)>hi(1,lo(x.minor,y.minor)*0.25))return 0;overlap++;an=t->nodes[an].previous;bn=t->nodes[bn].previous;}
+        if(x.frame==y.frame){if(hypot(x.x-y.x,x.y-y.y)>hi(1.25,lo(x.minor,y.minor)*0.9))return 0;overlap++;an=t->nodes[an].previous;bn=t->nodes[bn].previous;}
         else if(x.frame>y.frame)an=t->nodes[an].previous;else bn=t->nodes[bn].previous;
     }
     return overlap>0;
