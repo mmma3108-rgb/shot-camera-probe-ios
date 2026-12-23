@@ -65,6 +65,8 @@ int main(void){
     CHECK(!sf_search_at(&m,p[11].time+2,&e),"search has its own finite limit");
     for(int i=0;i<8;i++)p[i]=(SBPoint){i*3,i*.1,200+i,300-i,2,4,4,0,1};
     CHECK(sf_fit(p,8,640,480,&m),"sparse image detections do not require five points in 0.32 seconds");
+    for(int i=0;i<18;i++)p[i]=(SBPoint){i,i/240.0,240-i*7,190-i*3,4,8,8,0,1};
+    CHECK(sf_fit(p,18,320,240,&m)&&sf_at(&m,p[17].time+1.0/240,&e),"dense 240fps image evidence supports a short observed time span");
     for(int i=0;i<8;i++)p[i].x=100,p[i].y=100;
     CHECK(!sf_fit(p,8,640,480,&m),"stationary dots do not seed a trajectory");
     p[3].time=p[2].time;CHECK(!sf_fit(p,8,640,480,&m),"duplicate time rejected");

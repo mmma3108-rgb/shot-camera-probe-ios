@@ -29,7 +29,8 @@ int sf_fit(const SBPoint *p,int count,int width,int height,SFForecast *m){
     for(int window=0;window<4;window++){
         int start=count-1;while(start>0&&count-start<48&&last.time-p[start-1].time<=windows[window]+1e-8)start--;
         double span=last.time-p[start].time;
-        if(count-start<5||span<.075||hypot(last.x-p[start].x,last.y-p[start].y)<mx(3,foot*2))continue;
+        double minimum_span=count-start>=10?.045:.075;
+        if(count-start<5||span<minimum_span||hypot(last.x-p[start].x,last.y-p[start].y)<mx(3,foot*2))continue;
         int gap=0;for(int i=start;i<count-1;i++)gap|=p[i+1].time-p[i].time>.20;
         if(gap)continue;
         for(int kind=0;kind<2;kind++)for(int step=0;step<(kind?25:9);step++){
