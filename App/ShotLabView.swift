@@ -77,7 +77,7 @@ struct ShotLabView: View {
     private var controls: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("SHOT Preview · 공 이동 분석 0.5").font(.title3.bold())
+                Text("SHOT Preview · 공 이동 분석 0.6").font(.title3.bold())
                 if review.url == nil { captureControls } else { reviewControls }
                 Text(review.url == nil ? camera.recordingMessage : review.message).font(.footnote).foregroundStyle(.mint)
                 if review.busy { ProgressView(value: review.progress) }
@@ -162,11 +162,11 @@ struct ShotLabView: View {
                         Button("+") { review.resizeOrigin(review.radius + review.minimumRadius * 0.5) }
                     }.disabled(!review.atOriginFrame).buttonStyle(.bordered)
                 }
-                Toggle("짧은 예측·재추적", isOn: Binding(get: { review.enablePrediction }, set: {
+                Toggle("궤적 예측·재추적", isOn: Binding(get: { review.enablePrediction }, set: {
                     review.enablePrediction = $0; review.report = nil; review.reportURL = nil
                     review.message = "설정을 바꿨습니다. ‘공 이동 분석’을 눌러 다시 확인하세요."
                 })).font(.footnote)
-                Text("민트: 관측 후보 · 주황 점선: 추정\n추정은 짧게만 표시하며 불확실해지면 멈춥니다.").font(.caption).foregroundStyle(.secondary)
+                Text("민트: 관측 후보 · 주황 점선: 예측·가림 연결\n예측은 최대 1.2초이며 불확실해지면 먼저 멈춥니다.").font(.caption).foregroundStyle(.secondary)
                 Button("공 이동 분석") { review.analyze() }
                     .buttonStyle(.borderedProminent).tint(.mint).foregroundStyle(.black)
                     .disabled(review.loadingFrame)

@@ -2,8 +2,8 @@ import AVFoundation
 import Foundation
 
 struct ShotAnalysisReport: Codable {
-    var schemaVersion = 4
-    var algorithm = "native_short_gap_v4"
+    var schemaVersion = 5
+    var algorithm = "native_perspective_v5"
     var sourceFile: String
     var seedTime: Double
     var manualOrigin: Ball
@@ -26,6 +26,12 @@ struct ShotAnalysisReport: Codable {
     var candidateCount: Int { observations.filter { $0.ball != nil }.count }
     var estimatedCount: Int { observations.filter { $0.estimatedBall != nil }.count }
     var reacquiredCount: Int { observations.filter { $0.phase == "reacquired_candidate" }.count }
+    var reconstructedCount: Int { observations.filter { $0.phase == "reconstructed_gap" }.count }
+    var forecastTailSeconds: Double {
+        guard let last = observations.last(where: { $0.ball != nil })?.time,
+              let end = observations.last(where: { $0.estimatedBall != nil })?.time else { return 0 }
+        return max(0, end - last)
+    }
     var departureTime: Double? { departureFrame.flatMap { index in observations.first { $0.frame == index }?.time } }
 }
 
@@ -116,7 +122,7 @@ enum ShotClipAnalyzer {
         let baselineReason = tracker.finalReason
         var predictionReason = "disabled"
         if enablePrediction, !tracker.confirmedTrail.isEmpty,
-           ["ball_candidate_lost", "window_ended"].contains(baselineReason) {
+           ["ball_candidate_lost", "window_ended", "ambiguous_candidates"].contains(baselineReason) {
             let recovery = try AVAssetReader(asset: asset)
             let pixels = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange])
             pixels.alwaysCopiesSampleData = false

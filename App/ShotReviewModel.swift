@@ -84,9 +84,9 @@ final class ShotReviewModel: ObservableObject {
                 var actualTime = CMTime.zero
                 let cg = try generator.copyCGImage(at: .zero, actualTime: &actualTime)
                 let image = UIImage(cgImage: cg), fps = Double(track.nominalFrameRate), initialTime = CMTimeGetSeconds(actualTime)
-                let savedURL = ["analysis-v050.json", "analysis-v040.json", "analysis-v030.json", "analysis.json"]
+                let savedURL = ["analysis-v060.json", "analysis-v050.json", "analysis-v040.json", "analysis-v030.json", "analysis.json"]
                     .map { url.deletingPathExtension().appendingPathExtension($0) }
-                    .first { FileManager.default.fileExists(atPath: $0.path) } ?? url.deletingPathExtension().appendingPathExtension("analysis-v050.json")
+                    .first { FileManager.default.fileExists(atPath: $0.path) } ?? url.deletingPathExtension().appendingPathExtension("analysis-v060.json")
                 let saved = (try? Data(contentsOf: savedURL)).flatMap { try? JSONDecoder().decode(ShotAnalysisReport.self, from: $0) }
                 let captureURL = url.deletingPathExtension().appendingPathExtension("capture.json")
                 let capture = (try? Data(contentsOf: captureURL)).flatMap { try? JSONDecoder().decode(ShotCaptureSummary.self, from: $0) }
@@ -100,7 +100,7 @@ final class ShotReviewModel: ObservableObject {
                     if let saved, saved.sourceFile == url.lastPathComponent {
                         self.seed = saved.resolvedOrigin ?? saved.manualOrigin
                         self.seedTime = saved.originObservedAt ?? saved.seedTime; self.radius = self.seed!.radius
-                        if saved.algorithm == "native_short_gap_v4" {
+                        if saved.algorithm == "native_perspective_v5" {
                             self.report = saved; self.reportURL = savedURL
                             self.automaticOrigin = saved.automaticOrigin ?? false
                             self.enablePrediction = saved.predictionEnabled ?? true
@@ -169,7 +169,7 @@ final class ShotReviewModel: ObservableObject {
                 let report = try ShotClipAnalyzer.analyze(url: url, seedTime: start, seed: selected, cancellation: token, automaticOrigin: automatic, enablePrediction: predict) { progress in
                     DispatchQueue.main.async { if self.sessionID == session { self.progress = progress } }
                 }
-                let destination = url.deletingPathExtension().appendingPathExtension("analysis-v050.json")
+                let destination = url.deletingPathExtension().appendingPathExtension("analysis-v060.json")
                 let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try encoder.encode(report).write(to: destination, options: .atomic)
                 DispatchQueue.main.async {
@@ -207,10 +207,12 @@ final class ShotReviewModel: ObservableObject {
         case "unsafe_or_insufficient_observations": predictionStatus = "모호함·화면 움직임 또는 관측 부족으로 예측을 보류했습니다."
         case "scene_changed": predictionStatus = "화면 움직임이 커서 추정을 멈췄습니다."
         case "outside_image": predictionStatus = "화면 경계에서 추정을 멈췄습니다."
+        case "unstable_direction": predictionStatus = "속도·방향 변화가 커서 예측을 멈췄습니다."
         case "uncertainty_or_horizon": predictionStatus = "오차·시간 한도에서 추정을 멈췄습니다."
-        default: predictionStatus = "검증된 범위 안에서 짧게 추정했습니다."
+        case "search_after_forecast": predictionStatus = "예측 표시는 멈추고 공 재탐색을 이어갔습니다."
+        default: predictionStatus = "제한된 범위에서 예측·가림 연결을 적용했습니다."
         }
-        let forecast = report.predictionEnabled == true ? "\n주황 점선: 추정 \(report.estimatedCount)점 · 재추적 후보 \(report.reacquiredCount)점\n" + predictionStatus + " 낙하지점 예측은 아닙니다." : ""
+        let forecast = report.predictionEnabled == true ? String(format: "\n주황 점선: 예측 %d점 · 가림 연결 %d점\n재추적 후보 %d점 · 최종 관측 뒤 예측 %.2f초\n", report.estimatedCount - report.reconstructedCount, report.reconstructedCount, report.reacquiredCount, report.forecastTailSeconds) + predictionStatus + " 낙하지점 예측은 아닙니다." : ""
         return title + "\n" + origin + "\n" + reason + forecast + "\n표시된 후보가 실제 공인지는 원본과 비교해 주세요."
     }
 }

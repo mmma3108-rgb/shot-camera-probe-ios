@@ -11,7 +11,7 @@ int main(void){
         CHECK(sf_fit(p,n,640,480,&m),"fit independent of FPS");
         CHECK(sf_at(&m,p[n-1].time,&e)&&e.point.x==p[n-1].x&&e.point.y==p[n-1].y,"exact position at handoff");
         double lastx=p[n-1].x,lasty=p[n-1].y,uncertainty=0;int predicted=0;
-        for(int i=1;i<80;i++){
+        for(int i=1;i<200;i++){
             double time=p[n-1].time+i*0.01;
             if(!sf_at(&m,time,&e))break;
             CHECK(e.point.y<lasty&&e.point.x>lastx,"no downward flip or reversed heading");
@@ -19,8 +19,8 @@ int main(void){
             CHECK(fabs((e.point.x-p[n-1].x)*100+(e.point.y-p[n-1].y)*40)<1e-5,"no artificial curvature");
             lastx=e.point.x;lasty=e.point.y;uncertainty=e.uncertainty;predicted++;
         }
-        CHECK(predicted>3&&predicted<=40,"bounded useful horizon, never extended indefinitely");
-        CHECK(!sf_at(&m,p[n-1].time+1,&e),"no long-range fabricated flight");
+        CHECK(predicted>3&&predicted<=120,"bounded useful horizon, never extended indefinitely");
+        CHECK(!sf_at(&m,p[n-1].time+2,&e),"no long-range fabricated flight");
     }
     for(int i=0;i<8;i++)p[i]=(SBPoint){i,i/30.0,100+i*2,220-i*3,2,4,4,0,1};
     CHECK(sf_fit(p,8,640,480,&m),"basic model");
@@ -52,6 +52,19 @@ int main(void){
     for(int i=0;i<12;i++){double x=p[i].x;p[i].x=p[i].y;p[i].y=640-x;}
     CHECK(sf_fit(p,12,480,640,&m)&&sf_at(&m,future,&e),"rotated coordinates fit");
     CHECK(hypot(e.point.x-original.point.y,e.point.y-(640-original.point.x))<0.001,"rotation cannot turn a forecast into a fall");
+    for(int i=0;i<12;i++){
+        double t=i/30.0,u=t/(1+4*t);
+        p[i]=(SBPoint){i,t,900+100*u,800-900*u,2,4,4,0,1};
+    }
+    CHECK(sf_fit(p,12,1920,1080,&m),"rapid perspective deceleration fits a rational model");
+    future=p[11].time+.5;double u=future/(1+4*future);
+    CHECK(sf_at(&m,future,&e)&&hypot(e.point.x-(900+100*u),e.point.y-(800-900*u))<5,
+          "half-second held-out perspective forecast remains close to the actual trajectory");
+    m.horizon=.2;
+    CHECK(!sf_at(&m,p[11].time+.3,&e)&&sf_search_at(&m,p[11].time+.3,&e),"search continues after the visible forecast limit");
+    CHECK(!sf_search_at(&m,p[11].time+2,&e),"search has its own finite limit");
+    for(int i=0;i<8;i++)p[i]=(SBPoint){i*3,i*.1,200+i,300-i,2,4,4,0,1};
+    CHECK(sf_fit(p,8,640,480,&m),"sparse image detections do not require five points in 0.32 seconds");
     for(int i=0;i<8;i++)p[i].x=100,p[i].y=100;
     CHECK(!sf_fit(p,8,640,480,&m),"stationary dots do not seed a trajectory");
     p[3].time=p[2].time;CHECK(!sf_fit(p,8,640,480,&m),"duplicate time rejected");

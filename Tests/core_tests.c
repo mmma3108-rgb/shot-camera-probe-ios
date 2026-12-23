@@ -107,6 +107,21 @@ int main(void){
     circle(172,155,3,80);n=sb_recovery_candidates(t,image,0.12,2,172,155,12,points,128);found=0;
     for(int i=0;i<n;i++)found|=hypot(points[i].x-172,points[i].y-155)<1;
     CHECK(found,"forecast-gated recovery can inspect a dark ball against a brighter sky");sb_destroy(t);
+    // A faint one-pixel target must be offered to the temporal confirmation stage.
+    t=sb_create(W,H,160,190,4,0);blank();circle(160,190,4,230);sb_process(t,image,0,0);
+    sb_recovery_reset(t);blank();SBPoint tiny[48];
+    sb_recovery_candidates(t,image,1,30,220,60,12,tiny,48);
+    image[60*W+220]=48;
+    int tiny_count=sb_recovery_candidates(t,image,1.033,31,220,60,12,tiny,48),near=0;
+    for(int i=0;i<tiny_count;i++)near|=hypot(tiny[i].x-220,tiny[i].y-60)<1;
+    CHECK(near,"faint one-pixel image evidence is retained for bounded recovery");
+    CHECK(sb_recovery_candidates(t,image,1.066,32,220,60,12,tiny,48)==0,"an identical image cannot count as another confirmation");
+    sb_destroy(t);
+    t=sb_create(W,H,160,190,4,0);blank();circle(160,190,4,230);rectangle(215,60,225,63,230);sb_process(t,image,0,0);
+    sb_recovery_reset(t);sb_recovery_candidates(t,image,1,30,225,62,16,tiny,48);
+    blank();rectangle(219,60,229,63,230);
+    CHECK(sb_recovery_candidates(t,image,1.033,31,225,62,16,tiny,48)==0,"a shifted pre-existing bright edge is not new ball evidence");
+    sb_destroy(t);
     puts("PASS: native seed fitting, evidence-only tracking, elongated ball/club separation, ambiguity, exposure, setup failure");
     puts("PASS: manual shadow geometry, shrinking-ball direction gate, oblique curved launch, ambiguous tail prefix");
     return 0;

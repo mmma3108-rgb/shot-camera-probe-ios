@@ -190,6 +190,23 @@ for i in 8...14 {
         p.frame = Int32(i); p.x += 3; return [p]
     }
 }
-check(offsetRecovery.results[12].phase == "reacquired_candidate" && offsetRecovery.results[12].connectFromPrevious == false,
-      "Reacquisition keeps image evidence without forcing a correction kink onto the forecast")
-print("PASS: no forced visual connector when an observed reappearance differs from the forecast")
+check(offsetRecovery.results[12].phase == "reacquired_candidate" && offsetRecovery.results[12].ball != nil,
+      "Reacquisition retains actual image evidence")
+check(offsetRecovery.results[8..<12].allSatisfy { $0.ball == nil && $0.estimatedBall != nil },
+      "A corrected gap remains estimated rather than becoming a measured trajectory")
+print("PASS: corrected gap has explicit estimated provenance and retains the actual reappearance")
+let sparse = ShotGapEstimator(width: 640, height: 480)
+for i in 0..<18 {
+    var observation = measured(i)
+    if i % 3 != 0 { observation.ball = nil }
+    sparse.process(observation) { _ in [] }
+}
+check(sparse.results.contains { $0.phase == "reconstructed_gap" }, "Sparse observed endpoints should repair short visual gaps")
+check(sparse.results.filter { $0.ball != nil }.count == 6, "Reconstruction never increases actual detection count")
+let laterSearch = ShotGapEstimator(width: 1920, height: 1080)
+for i in 0..<8 { laterSearch.process(measured(i)) { _ in [] } }
+for i in 8..<65 {
+    laterSearch.process(ShotObservation(frame: i, time: Double(i) / 30, ball: nil, phase: "ball_candidate_lost")) { _ in [] }
+}
+check(laterSearch.results.last!.estimatedBall == nil, "Extended prediction still ends without observations")
+print("PASS: sparse endpoint repair, actual evidence count, extended bounded termination")

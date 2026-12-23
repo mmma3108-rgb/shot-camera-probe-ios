@@ -26,6 +26,8 @@ struct SBTracker {
     double initial_time, previous_time, last_unique_time, loss_time;
     double hint_x, hint_y, hint_radius, seed_mean, seed_energy, seed_polarity, diagonal;
     double up_x,up_y;
+    uint8_t *recovery_previous;
+    double recovery_clock;
     SBState state;
 };
 static double lo(double a, double b) { return a < b ? a : b; }
@@ -117,7 +119,7 @@ SBTracker *sb_create(int w,int h,double x,double y,double radius,int auto_seed) 
     if(!t->reference||!t->previous||!t->mask||!t->body_raw||!t->body||!t->background_high||!t->background_low||!t->scratch||!t->queue||!t->nodes){sb_destroy(t);return NULL;}
     return t;
 }
-void sb_destroy(SBTracker *t){if(!t)return;free(t->reference);free(t->previous);free(t->mask);free(t->body_raw);free(t->body);free(t->background_high);free(t->background_low);free(t->scratch);free(t->queue);free(t->nodes);free(t);}
+void sb_destroy(SBTracker *t){if(!t)return;free(t->reference);free(t->previous);free(t->mask);free(t->body_raw);free(t->body);free(t->background_high);free(t->background_low);free(t->scratch);free(t->queue);free(t->nodes);free(t->recovery_previous);free(t);}
 void sb_set_up(SBTracker *t,double x,double y){if(t&&isfinite(x)&&isfinite(y)&&hypot(x,y)>0){double d=hypot(x,y);t->up_x=x/d;t->up_y=y/d;}}
 SBState sb_state(const SBTracker *t){SBState invalid={0};invalid.phase=SB_INVALID;invalid.departure_frame=-1;return t?t->state:invalid;}
 static int stop(SBTracker *t,int phase){t->terminal=1;t->state.phase=phase;return phase;}
@@ -469,10 +471,50 @@ int sb_candidates(const SBTracker *t,SBPoint *out,int capacity){
     if(!t)return 0;int n=t->state.candidates;if(!out||capacity<n)return n;
     memcpy(out,t->last_candidates,n*sizeof(SBPoint));return n;
 }
-void sb_recovery_reset(SBTracker *t){if(t)t->have_previous=0;}
+void sb_recovery_reset(SBTracker *t){if(t){t->have_previous=0;if(!t->recovery_previous)t->recovery_previous=malloc(t->n);}}
+static int tiny_recovery(SBTracker *t,const uint8_t *g,double previous_offset,double reference_offset,
+                         int x0,int y0,int x1,int y1,double cx,double cy,SBPoint *out,int used,int capacity,double time){
+    int rw=x1-x0+1,rh=y1-y0+1,n=rw*rh;
+    memset(t->mask,0,n);
+    // A distant ball may be one or two pixels across. Use current local contrast and
+    // source change, rather than the original near-camera brightness/size threshold.
+    for(int y=0;y<rh;y++)for(int x=0;x<rw;x++){
+        int xx=x+x0,yy=y+y0,s=yy*t->w+xx;double ring=0;
+        for(int k=0;k<8;k++){const int dx[]={-3,0,3,-3,3,-3,0,3},dy[]={-3,-3,-3,0,0,3,3,3};
+            ring+=g[clampi(yy+dy[k],0,t->h-1)*t->w+clampi(xx+dx[k],0,t->w-1)];}
+        double contrast=fabs(g[s]-ring/8),change=fabs(g[s]-t->reference[s]-reference_offset);
+        t->mask[y*rw+x]=contrast>=3&&change>=2;
+    }
+    Candidate found[SB_CANDIDATES*2];int amount=0;
+    for(int start=0;start<n;start++)if(t->mask[start]){
+        int head=0,count=1;double sx=0,sy=0,sxx=0,syy=0,sxy=0,motion=0,weight=0,peak=0;t->queue[0]=start;t->mask[start]=0;
+        while(head<count){
+            int p=t->queue[head++],x=p%rw,y=p/rw,s=(y+y0)*t->w+x+x0;
+            double w=fabs(g[s]-t->reference[s]-reference_offset);
+            sx+=x*w;sy+=y*w;sxx+=x*x*w;syy+=y*y*w;sxy+=x*y*w;weight+=w;peak=hi(peak,w);
+            motion+=fabs(g[s]-t->previous[s]-previous_offset);
+            for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+                int xx=x+dx,yy=y+dy;if(xx>=0&&xx<rw&&yy>=0&&yy<rh&&t->mask[yy*rw+xx]){t->mask[yy*rw+xx]=0;t->queue[count++]=yy*rw+xx;}
+            }
+        }
+        if(count>60||weight<=0||motion/count<(count==1?1.5:.35)||(count==1&&peak<5))continue;
+        double x=sx/weight,y=sy/weight,a=sxx/weight-x*x,b=syy/weight-y*y,c=sxy/weight-x*y;
+        double disc=sqrt(hi(0,(a-b)*(a-b)+4*c*c)),major=4*sqrt(hi(0,(a+b+disc)*.5))+1,minor=4*sqrt(hi(0,(a+b-disc)*.5))+1;
+        if(minor>7||major>14)continue;
+        SBPoint point={t->frame,time,x+x0,y+y0,minor*.5,major,minor,.5*atan2(2*c,a-b),.7};
+        int duplicate=0;for(int i=0;i<used;i++)duplicate|=hypot(out[i].x-point.x,out[i].y-point.y)<=hi(2,out[i].major*.5+1);
+        if(duplicate)continue;
+        Candidate candidate={point,0,0,0,hypot(point.x-cx,point.y-cy)};found[amount++]=candidate;
+        if(amount==SB_CANDIDATES*2){qsort(found,amount,sizeof(Candidate),compare_candidate);amount=SB_CANDIDATES;}
+    }
+    qsort(found,amount,sizeof(Candidate),compare_candidate);
+    for(int i=0;i<amount&&used<capacity;i++)out[used++]=found[i].p;
+    return used;
+}
 int sb_recovery_candidates(SBTracker *t,const uint8_t *g,double time,int frame,double x,double y,double radius,SBPoint *out,int capacity){
     if(!t||!g||!t->state.initialized||!isfinite(time)||!isfinite(x)||!isfinite(y)||!isfinite(radius)||capacity<0)return -1;
-    if(!t->have_previous){memcpy(t->previous,g,t->n);t->have_previous=1;return 0;}
+    if(!t->have_previous){memcpy(t->previous,g,t->n);if(t->recovery_previous)memcpy(t->recovery_previous,g,t->n);t->recovery_clock=time;t->have_previous=1;return 0;}
+    if(memcmp(t->previous,g,t->n)==0)return 0; // Older comparison images cannot turn a duplicate into new evidence.
     double differences[4096],reference_differences[4096];int n=0,stride=clampi(t->w/35,12,96);
     for(int j=0;j<t->h;j+=stride)for(int i=0;i<t->w;i+=stride)if(n<4096){
         int s=j*t->w+i;differences[n]=g[s]-t->previous[s];reference_differences[n++]=g[s]-t->reference[s];
@@ -483,7 +525,13 @@ int sb_recovery_candidates(SBTracker *t,const uint8_t *g,double time,int frame,d
     if(widespread>n*0.42){memcpy(t->previous,g,t->n);return -1;}
     int count=0;
     if(radius>0&&out&&capacity>0){
-        radius=clip(radius,3,64);t->frame=frame;t->previous_time=time;
+        uint8_t *latest=t->previous;
+        if(t->recovery_previous){
+            t->previous=t->recovery_previous;n=0;
+            for(int j=0;j<t->h;j+=stride)for(int i=0;i<t->w;i+=stride)if(n<4096){int s=j*t->w+i;differences[n++]=g[s]-t->previous[s];}
+            qsort(differences,n,sizeof(double),compare_double);offset=differences[n/2];
+        }
+        radius=clip(radius,3,96);t->frame=frame;t->previous_time=time;
         Candidate candidates[SB_CANDIDATES];
         // In a tightly forecast-gated ROI, a ball may change from brighter to darker
         // than the background (for example a yellow ball entering a bright sky).
@@ -494,6 +542,27 @@ int sb_recovery_candidates(SBTracker *t,const uint8_t *g,double time,int frame,d
         t->seed_polarity=polarity;t->beam_count=beams;
         count=clampi(count,0,capacity);
         for(int i=0;i<count;i++){out[i]=candidates[i].p;out[i].time=time;}
+        count=tiny_recovery(t,g,offset,reference_offset,clampi((int)floor(x-radius),0,t->w-1),clampi((int)floor(y-radius),0,t->h-1),
+                            clampi((int)ceil(x+radius),0,t->w-1),clampi((int)ceil(y+radius),0,t->h-1),x,y,out,count,capacity,time);
+        // A moving edge of a flag/light can satisfy the motion cone. Require new
+        // foreground contrast beyond nearby PRE-SHOT pixels, not motion alone.
+        int retained=0;
+        for(int i=0;i<count;i++){
+            int px=(int)round(out[i].x),py=(int)round(out[i].y),r=clampi((int)ceil(out[i].minor*.4),1,4);
+            double old_low=255,old_high=0,now_low=255,now_high=0;
+            for(int yy=clampi(py-r-6,0,t->h-1);yy<=clampi(py+r+6,0,t->h-1);yy++)
+                for(int xx=clampi(px-r-6,0,t->w-1);xx<=clampi(px+r+6,0,t->w-1);xx++){
+                    int value=t->reference[yy*t->w+xx];old_low=lo(old_low,value);old_high=hi(old_high,value);
+                }
+            for(int yy=clampi(py-r,0,t->h-1);yy<=clampi(py+r,0,t->h-1);yy++)
+                for(int xx=clampi(px-r,0,t->w-1);xx<=clampi(px+r,0,t->w-1);xx++){
+                    double value=g[yy*t->w+xx]-reference_offset;now_low=lo(now_low,value);now_high=hi(now_high,value);
+                }
+            if(now_high-old_high>=3||old_low-now_low>=3)out[retained++]=out[i];
+        }
+        count=retained;
+        t->previous=latest;
     }
+    if(t->recovery_previous&&time-t->recovery_clock>=.10){memcpy(t->recovery_previous,g,t->n);t->recovery_clock=time;}
     memcpy(t->previous,g,t->n);return count;
 }

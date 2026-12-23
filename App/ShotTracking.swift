@@ -51,7 +51,7 @@ final class ShotTracker {
     func resetRecovery() { sb_recovery_reset(core) }
     func recoveryCandidates(_ gray: [UInt8], time: Double, frame: Int, estimate: SFEstimate?) -> [SBPoint]? {
         var points = [SBPoint](repeating: SBPoint(), count: 48)
-        let radius = estimate.map { min(64, $0.uncertainty + max(4, $0.point.minor * 2)) } ?? 0
+        let radius = estimate.map { min(96, $0.uncertainty + max(4, $0.point.minor * 2)) } ?? 0
         let count = gray.withUnsafeBufferPointer { pixels in points.withUnsafeMutableBufferPointer { output in
             sb_recovery_candidates(core, pixels.baseAddress, time, Int32(frame), estimate?.point.x ?? 0,
                                    estimate?.point.y ?? 0, radius, output.baseAddress, Int32(output.count))
