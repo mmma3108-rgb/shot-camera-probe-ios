@@ -33,7 +33,7 @@ final class ShotTracker {
     }
     var stoppedReason: String? {
         if state.phase >= SB_LOST && sb_path(core, nil, 0) < 0 { return "ambiguous_candidates" }
-        switch state.phase {
+        switch Int(state.phase) {
         case SB_LOST: return "ball_candidate_lost"
         case SB_NO_DEPARTURE: return "departure_without_visible_ball"
         case SB_SCENE_MOVED: return "camera_or_scene_moved"
@@ -50,7 +50,7 @@ final class ShotTracker {
         let phase = gray.withUnsafeBufferPointer { pixels in sb_process(core, pixels.baseAddress, time, Int32(frame)) }
         if originObservedAt == nil && seedIsVisible { originObservedAt = time }
         let name: String
-        switch phase {
+        switch Int(phase) {
         case SB_SETUP: name = "locating_origin"
         case SB_WAITING: name = "waiting_for_departure"
         case SB_DUPLICATE: name = "repeated_image"
