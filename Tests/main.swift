@@ -123,7 +123,7 @@ writer.finishWriting { done.signal() }
 check(done.wait(timeout: .now() + 30) == .success && writer.status == .completed, "Fixture movie completion")
 let fixtureAsset = AVURLAsset(url: fixture)
 let sourceTimeline = try ClipTimeline.read(asset: fixtureAsset, track: fixtureAsset.tracks(withMediaType: .video)[0], cancellation: ShotCancellation())
-check(sourceTimeline.times.count == 60, "Compressed sample index must include every encoded source frame")
+check(sourceTimeline.times.count == 60, "Compressed sample index must include every encoded source frame; got \(sourceTimeline.times.count): \(sourceTimeline.times.map(CMTimeGetSeconds))")
 for i in 0..<59 {
     let next = sourceTimeline.step(from: Double(i) / 240, by: 1)!
     check(abs(CMTimeGetSeconds(next) - Double(i + 1) / 240) < 0.00001, "Encoded frame cursor cannot repeat due to rounded thumbnail timestamps")

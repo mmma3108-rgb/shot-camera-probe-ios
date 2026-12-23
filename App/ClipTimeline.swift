@@ -34,7 +34,21 @@ struct ClipTimeline {
         var times = [CMTime]()
         while let sample = output.copyNextSampleBuffer() {
             try cancellation.check()
-            times.append(CMSampleBufferGetPresentationTimeStamp(sample))
+            let count = CMSampleBufferGetNumSamples(sample)
+            guard count > 0 else { continue }
+            let inputTime = CMSampleBufferGetPresentationTimeStamp(sample)
+            let outputTime = CMSampleBufferGetOutputPresentationTimeStamp(sample)
+            let offset = CMTimeGetSeconds(inputTime).isFinite && CMTimeGetSeconds(outputTime).isFinite
+                ? CMTimeSubtract(outputTime, inputTime) : .zero
+            // Compressed output may pack many video frames in one sample buffer.
+            // The buffer PTS alone indexes only the first of those frames.
+            for index in 0..<count {
+                var timing = CMSampleTimingInfo()
+                guard CMSampleBufferGetSampleTimingInfo(sample, at: index, timingInfoOut: &timing) == noErr else {
+                    throw ShotError.message("원본 프레임 시각을 읽을 수 없습니다.")
+                }
+                times.append(CMTimeAdd(timing.presentationTimeStamp, offset))
+            }
         }
         if reader.status == .failed { throw reader.error ?? ShotError.message("영상 프레임 읽기 실패") }
         let timeline = ClipTimeline(times)
