@@ -16,7 +16,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: camera-probe-${{ github.ref }}
+  group: camera-probe-${{ github.ref }}-${{ inputs.runner || 'macos-15' }}
   cancel-in-progress: true
 jobs:
   build:
