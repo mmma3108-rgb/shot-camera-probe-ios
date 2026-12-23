@@ -30,7 +30,11 @@ SB_API int sb_path(const SBTracker *tracker, SBPoint *points, int capacity);
 SB_API int sb_ambiguous(const SBTracker *tracker);
 SB_API int sb_candidates(const SBTracker *tracker, SBPoint *points, int capacity);
 SB_API int sb_locate_seed(const uint8_t *gray, int width, int height, double x, double y, double hint, SBPoint *point);
+SB_API void sb_recovery_reset(SBTracker *tracker);
+SB_API int sb_recovery_candidates(SBTracker *tracker, const uint8_t *gray, double time, int frame,
+                                 double x, double y, double radius, SBPoint *points, int capacity);
 #ifdef __cplusplus
 }
 #endif
+#include "ShotForecast.h"
 #endif

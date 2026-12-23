@@ -2,8 +2,8 @@ import AVFoundation
 import Foundation
 
 struct ShotAnalysisReport: Codable {
-    var schemaVersion = 3
-    var algorithm = "native_direction_paths_v3"
+    var schemaVersion = 4
+    var algorithm = "native_short_gap_v4"
     var sourceFile: String
     var seedTime: Double
     var manualOrigin: Ball
@@ -20,8 +20,12 @@ struct ShotAnalysisReport: Codable {
     var resolvedOrigin: Ball?
     var automaticOrigin: Bool?
     var originObservedAt: Double?
+    var predictionEnabled: Bool?
+    var predictionStopReason: String?
     var observations: [ShotObservation]
     var candidateCount: Int { observations.filter { $0.ball != nil }.count }
+    var estimatedCount: Int { observations.filter { $0.estimatedBall != nil }.count }
+    var reacquiredCount: Int { observations.filter { $0.phase == "reacquired_candidate" }.count }
     var departureTime: Double? { departureFrame.flatMap { index in observations.first { $0.frame == index }?.time } }
 }
 
@@ -51,7 +55,7 @@ final class ShotCancellation {
 enum ShotClipAnalyzer {
     /// Decode source timestamps in a bounded eight-second window; no frame interpolation or ML claims.
     static func analyze(url: URL, seedTime: Double, seed: Ball, cancellation: ShotCancellation,
-                        automaticOrigin: Bool = true, progress: (Double) -> Void) throws -> ShotAnalysisReport {
+                        automaticOrigin: Bool = true, enablePrediction: Bool = true, progress: (Double) -> Void) throws -> ShotAnalysisReport {
         let asset = AVURLAsset(url: url)
         guard let track = asset.tracks(withMediaType: .video).first else { throw ShotError.message("영상 트랙이 없습니다.") }
         let geometry = ClipGeometry(rawSize: track.naturalSize, transform: track.preferredTransform)
@@ -97,7 +101,7 @@ enum ShotClipAnalyzer {
                     guard image.width == analysisWidth && image.height == analysisHeight else { throw ShotError.message("영상 중간에 해상도가 변경되었습니다.") }
                     observations.append(tracker!.process(image.pixels, time: time, frame: index))
                 }
-                if index % 48 == 0 { progress(min(1, max(0, (time - seedTime) / max(0.01, span)))) }
+                if index % 48 == 0 { progress((enablePrediction ? 0.55 : 1) * min(1, max(0, (time - seedTime) / max(0.01, span)))) }
             }
         }
         if reader.status == .failed { throw reader.error ?? ShotError.message("영상 디코딩 실패") }
@@ -109,7 +113,44 @@ enum ShotClipAnalyzer {
             selected.bodyRejected = observations[observation.frame].bodyRejected
             observations[observation.frame] = selected
         }
+        let baselineReason = tracker.finalReason
+        var predictionReason = "disabled"
+        if enablePrediction, !tracker.confirmedTrail.isEmpty,
+           ["ball_candidate_lost", "window_ended"].contains(baselineReason) {
+            let recovery = try AVAssetReader(asset: asset)
+            let pixels = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange])
+            pixels.alwaysCopiesSampleData = false
+            guard recovery.canAdd(pixels) else { throw ShotError.message("예측 검증 프레임을 읽을 수 없습니다.") }
+            recovery.add(pixels); recovery.timeRange = reader.timeRange
+            guard recovery.startReading() else { throw recovery.error ?? ShotError.message("예측 프레임 읽기 실패") }
+            defer { if recovery.status == .reading { recovery.cancelReading() } }
+            tracker.resetRecovery()
+            let estimator = ShotGapEstimator(width: analysisWidth, height: analysisHeight)
+            while let sample = pixels.copyNextSampleBuffer() {
+                try cancellation.check()
+                try autoreleasepool {
+                    guard let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
+                    let index = estimator.results.count, time = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+                    guard index < observations.count, abs(observations[index].time - time) < 0.0001 else { throw ShotError.message("예측 프레임 시간 정렬이 맞지 않습니다.") }
+                    let image = try grayscale(buffer)
+                    guard image.width == analysisWidth, image.height == analysisHeight else { throw ShotError.message("예측 중 해상도가 변경되었습니다.") }
+                    estimator.process(observations[index]) { estimate in
+                        tracker.recoveryCandidates(image.pixels, time: time, frame: index, estimate: estimate)
+                    }
+                    if index % 48 == 0 { progress(0.55 + 0.45 * Double(index) / Double(observations.count)) }
+                }
+            }
+            if recovery.status == .failed { throw recovery.error ?? ShotError.message("예측 프레임 디코딩 실패") }
+            guard estimator.results.count == observations.count else { throw ShotError.message("예측 프레임 수가 맞지 않습니다.") }
+            observations = estimator.results; predictionReason = estimator.stopReason
+        } else if enablePrediction { predictionReason = "unsafe_or_insufficient_observations" }
         for i in observations.indices {
+            if let estimated = observations[i].estimatedBall {
+                observations[i].estimatedBall = geometry.displayBall(estimated, width: analysisWidth, height: analysisHeight)
+                observations[i].predictionUncertainty = observations[i].predictionUncertainty.map {
+                    $0 * geometry.rawSize.width / Double(analysisWidth) / geometry.rect.width
+                }
+            }
             if let ball = observations[i].ball {
                 observations[i].ball = geometry.displayBall(ball, width: analysisWidth, height: analysisHeight)
                 let factor = geometry.rawSize.width / Double(analysisWidth) / geometry.rect.width
@@ -127,10 +168,11 @@ enum ShotClipAnalyzer {
             displayWidth: Int(abs(geometry.rect.width)), displayHeight: Int(abs(geometry.rect.height)),
             analysisWidth: analysisWidth, analysisHeight: analysisHeight,
             decodedFPS: lastTime > firstTime ? Double(observations.count - 1) / (lastTime - firstTime) : 0,
-            departureFrame: tracker.confirmedTrail.isEmpty ? nil : tracker.departureFrame, stopReason: tracker.finalReason,
+            departureFrame: tracker.confirmedTrail.isEmpty ? nil : tracker.departureFrame, stopReason: baselineReason,
             resolvedOrigin: tracker.resolvedSeed.map { geometry.displayBall($0, width: analysisWidth, height: analysisHeight) },
             automaticOrigin: automaticOrigin,
             originObservedAt: tracker.originObservedAt,
+            predictionEnabled: enablePrediction, predictionStopReason: predictionReason,
             observations: observations)
     }
 

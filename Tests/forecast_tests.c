@@ -1,0 +1,40 @@
+#include "../App/ShotForecast.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#define CHECK(x,m) do{if(!(x)){fprintf(stderr,"FAIL forecast %d: %s\n",__LINE__,m);exit(1);}}while(0)
+int main(void){
+    SBPoint p[32];SFForecast m;SFEstimate e;
+    for(int fps=30;fps<=240;fps*=2){
+        int n=fps==30?8:fps==60?12:24;
+        for(int i=0;i<n;i++)p[i]=(SBPoint){i,i/(double)fps,180+i*40.0/fps,300-i*100.0/fps,2,4,4,0,1};
+        CHECK(sf_fit(p,n,640,480,&m),"fit independent of FPS");
+        CHECK(sf_at(&m,p[n-1].time,&e)&&e.point.x==p[n-1].x&&e.point.y==p[n-1].y,"exact position at handoff");
+        double lastx=p[n-1].x,lasty=p[n-1].y,uncertainty=0;int predicted=0;
+        for(int i=1;i<80;i++){
+            double time=p[n-1].time+i*0.01;
+            if(!sf_at(&m,time,&e))break;
+            CHECK(e.point.y<lasty&&e.point.x>lastx,"no downward flip or reversed heading");
+            CHECK(e.uncertainty>=uncertainty,"uncertainty grows without observations");
+            CHECK(fabs((e.point.x-p[n-1].x)*100+(e.point.y-p[n-1].y)*40)<1e-5,"no artificial curvature");
+            lastx=e.point.x;lasty=e.point.y;uncertainty=e.uncertainty;predicted++;
+        }
+        CHECK(predicted>3&&predicted<=40,"bounded useful horizon, never extended indefinitely");
+        CHECK(!sf_at(&m,p[n-1].time+1,&e),"no long-range fabricated flight");
+    }
+    for(int i=0;i<8;i++)p[i]=(SBPoint){i,i/30.0,100+i*2,220-i*3,2,4,4,0,1};
+    CHECK(sf_fit(p,8,640,480,&m),"basic model");
+    SBPoint candidates[3];double t=p[7].time+0.05;CHECK(sf_at(&m,t,&e),"short estimate");
+    candidates[0]=e.point;candidates[0].x+=50;candidates[1]=e.point;
+    CHECK(sf_match(&m,t,candidates,2)==1,"reject distant distraction");
+    candidates[0]=candidates[1];candidates[0].x+=0.1;
+    CHECK(sf_match(&m,t,candidates,2)==-1,"ambiguous candidates are not reacquired");
+    SBPoint recovered[3];
+    for(int i=0;i<3;i++){CHECK(sf_at(&m,p[7].time+0.05+i/30.0,&e),"candidate within bounded gap");recovered[i]=e.point;recovered[i].frame=10+i;}
+    CHECK(sf_reanchor(&m,recovered,3),"three actual consistent moving observations permit reanchor");
+    for(int i=0;i<8;i++)p[i].x=100,p[i].y=100;
+    CHECK(!sf_fit(p,8,640,480,&m),"stationary dots do not seed a trajectory");
+    p[3].time=p[2].time;CHECK(!sf_fit(p,8,640,480,&m),"duplicate time rejected");
+    CHECK(!sf_fit(NULL,0,640,480,&m),"no observations no forecast");
+    puts("PASS: continuous handoff, no sudden fall/bend, 30-240fps, uncertainty termination, candidate ambiguity and reanchor");return 0;
+}

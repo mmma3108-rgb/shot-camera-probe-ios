@@ -12,6 +12,7 @@ final class ShotReviewModel: ObservableObject {
     @Published var seedTime = 0.0
     @Published var radius = 0.006
     @Published var automaticOrigin = false
+    @Published var enablePrediction = true
     @Published var busy = false
     @Published var progress = 0.0
     @Published var message = "촬영하거나 저장된 샷 영상을 불러오세요."
@@ -83,9 +84,9 @@ final class ShotReviewModel: ObservableObject {
                 var actualTime = CMTime.zero
                 let cg = try generator.copyCGImage(at: .zero, actualTime: &actualTime)
                 let image = UIImage(cgImage: cg), fps = Double(track.nominalFrameRate), initialTime = CMTimeGetSeconds(actualTime)
-                let savedURL = ["analysis-v040.json", "analysis-v030.json", "analysis.json"]
+                let savedURL = ["analysis-v050.json", "analysis-v040.json", "analysis-v030.json", "analysis.json"]
                     .map { url.deletingPathExtension().appendingPathExtension($0) }
-                    .first { FileManager.default.fileExists(atPath: $0.path) } ?? url.deletingPathExtension().appendingPathExtension("analysis-v040.json")
+                    .first { FileManager.default.fileExists(atPath: $0.path) } ?? url.deletingPathExtension().appendingPathExtension("analysis-v050.json")
                 let saved = (try? Data(contentsOf: savedURL)).flatMap { try? JSONDecoder().decode(ShotAnalysisReport.self, from: $0) }
                 let captureURL = url.deletingPathExtension().appendingPathExtension("capture.json")
                 let capture = (try? Data(contentsOf: captureURL)).flatMap { try? JSONDecoder().decode(ShotCaptureSummary.self, from: $0) }
@@ -99,9 +100,10 @@ final class ShotReviewModel: ObservableObject {
                     if let saved, saved.sourceFile == url.lastPathComponent {
                         self.seed = saved.resolvedOrigin ?? saved.manualOrigin
                         self.seedTime = saved.originObservedAt ?? saved.seedTime; self.radius = self.seed!.radius
-                        if saved.algorithm == "native_direction_paths_v3" {
+                        if saved.algorithm == "native_short_gap_v4" {
                             self.report = saved; self.reportURL = savedURL
                             self.automaticOrigin = saved.automaticOrigin ?? false
+                            self.enablePrediction = saved.predictionEnabled ?? true
                             self.message = Self.resultText(saved)
                         } else { self.message = "이전 버전의 공 위치를 불러왔습니다. ‘공 이동 분석’을 눌러 개선된 방식으로 다시 확인하세요." }
                     }
@@ -160,14 +162,14 @@ final class ShotReviewModel: ObservableObject {
         seekID = UUID(); frameGenerator?.cancelAllCGImageGeneration(); cancellation.cancel(); cancellation = ShotCancellation()
         let token = cancellation, session = sessionID, start = seedTime
         let selected = Ball(x: seed.x, y: seed.y, radius: radius)
-        let automatic = automaticOrigin
-        message = "선택한 프레임부터 최대 8초의 실제 영상 프레임을 분석합니다…"
+        let automatic = automaticOrigin, predict = enablePrediction
+        message = predict ? "관측 경로를 분석한 뒤 짧은 누락 구간의 예측·재추적을 확인합니다…" : "선택한 프레임부터 최대 8초를 관측만으로 분석합니다…"
         queue.async {
             do {
-                let report = try ShotClipAnalyzer.analyze(url: url, seedTime: start, seed: selected, cancellation: token, automaticOrigin: automatic) { progress in
+                let report = try ShotClipAnalyzer.analyze(url: url, seedTime: start, seed: selected, cancellation: token, automaticOrigin: automatic, enablePrediction: predict) { progress in
                     DispatchQueue.main.async { if self.sessionID == session { self.progress = progress } }
                 }
-                let destination = url.deletingPathExtension().appendingPathExtension("analysis-v040.json")
+                let destination = url.deletingPathExtension().appendingPathExtension("analysis-v050.json")
                 let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try encoder.encode(report).write(to: destination, options: .atomic)
                 DispatchQueue.main.async {
@@ -199,6 +201,7 @@ final class ShotReviewModel: ObservableObject {
         }
         let title = report.departureTime.map { String(format: "공 출발 후보 %.3f초 · 이동 후보 %d점", $0, report.candidateCount) } ?? "출발 후보 없음"
         let origin = report.resolvedOrigin == nil ? "초기 공을 확인하지 못했습니다." : report.automaticOrigin == true ? "초기 공 중심·크기 자동 보정 완료" : "지정한 공 크기로 분석했습니다."
-        return title + "\n" + origin + "\n" + reason + "\n표시된 후보가 실제 공인지는 원본과 비교해 주세요."
+        let forecast = report.predictionEnabled == true ? "\n주황 점선: 짧은 추정 \(report.estimatedCount)점 · 재추적 후보 \(report.reacquiredCount)점\n추정은 오차·시간·화면 경계 한도에서 끝납니다. 낙하지점 예측은 아닙니다." : ""
+        return title + "\n" + origin + "\n" + reason + forecast + "\n표시된 후보가 실제 공인지는 원본과 비교해 주세요."
     }
 }

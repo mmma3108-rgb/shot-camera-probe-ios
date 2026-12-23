@@ -29,8 +29,11 @@ jobs:
           set -euo pipefail
           clang -O1 -g -std=c11 -fsanitize=address,undefined App/ShotCore.c Tests/core_tests.c -o "$RUNNER_TEMP/core-tests"
           "$RUNNER_TEMP/core-tests"
+          clang -O1 -g -std=c11 -fsanitize=address,undefined App/ShotForecast.c Tests/forecast_tests.c -o "$RUNNER_TEMP/forecast-tests"
+          "$RUNNER_TEMP/forecast-tests"
           clang -O2 -std=c11 -c App/ShotCore.c -o "$RUNNER_TEMP/ShotCore.o"
-          swiftc -O -import-objc-header App/ShotCore.h App/BallDetector.swift App/ProbeMetrics.swift App/ShotTracking.swift App/ShotRecorder.swift App/ShotAnalysis.swift App/ClipTimeline.swift Tests/main.swift "$RUNNER_TEMP/ShotCore.o" -o "$RUNNER_TEMP/probe-tests"
+          clang -O2 -std=c11 -c App/ShotForecast.c -o "$RUNNER_TEMP/ShotForecast.o"
+          swiftc -O -import-objc-header App/ShotCore.h App/BallDetector.swift App/ProbeMetrics.swift App/ShotTracking.swift App/ShotRecorder.swift App/ShotAnalysis.swift App/ClipTimeline.swift App/ShotGapEstimator.swift Tests/main.swift "$RUNNER_TEMP/ShotCore.o" "$RUNNER_TEMP/ShotForecast.o" -o "$RUNNER_TEMP/probe-tests"
           "$RUNNER_TEMP/probe-tests"
       - name: Build iPhone app without signing credentials
         run: |

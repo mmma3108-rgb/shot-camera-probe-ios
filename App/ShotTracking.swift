@@ -10,6 +10,9 @@ struct ShotObservation: Codable {
     var angle: Double?
     var candidateCount: Int?
     var bodyRejected: Int?
+    var estimatedBall: Ball?
+    var predictionUncertainty: Double?
+    var connectFromPrevious: Bool?
 }
 
 /// The identical native implementation runs in PC regression tests and in iOS.
@@ -45,6 +48,16 @@ final class ShotTracker {
         }
     }
     var finalReason: String { sb_ambiguous(core) != 0 ? "ambiguous_candidates" : (stoppedReason ?? "window_ended") }
+    func resetRecovery() { sb_recovery_reset(core) }
+    func recoveryCandidates(_ gray: [UInt8], time: Double, frame: Int, estimate: SFEstimate?) -> [SBPoint]? {
+        var points = [SBPoint](repeating: SBPoint(), count: 48)
+        let radius = estimate.map { min(64, $0.uncertainty + max(4, $0.point.minor * 2)) } ?? 0
+        let count = gray.withUnsafeBufferPointer { pixels in points.withUnsafeMutableBufferPointer { output in
+            sb_recovery_candidates(core, pixels.baseAddress, time, Int32(frame), estimate?.point.x ?? 0,
+                                   estimate?.point.y ?? 0, radius, output.baseAddress, Int32(output.count))
+        } }
+        return count < 0 ? nil : Array(points.prefix(Int(count)))
+    }
     func process(_ gray: [UInt8], time: Double, frame: Int) -> ShotObservation {
         guard gray.count == width * height else { return ShotObservation(frame: frame, time: time, ball: nil, phase: "invalid_input") }
         let phase = gray.withUnsafeBufferPointer { pixels in sb_process(core, pixels.baseAddress, time, Int32(frame)) }

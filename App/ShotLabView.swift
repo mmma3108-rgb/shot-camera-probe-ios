@@ -77,7 +77,7 @@ struct ShotLabView: View {
     private var controls: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("SHOT · 공 이동 분석 0.4").font(.title3.bold())
+                Text("SHOT · 공 이동 분석 0.5").font(.title3.bold())
                 if review.url == nil { captureControls } else { reviewControls }
                 Text(review.url == nil ? camera.recordingMessage : review.message).font(.footnote).foregroundStyle(.mint)
                 if review.busy { ProgressView(value: review.progress) }
@@ -162,6 +162,11 @@ struct ShotLabView: View {
                         Button("+") { review.resizeOrigin(review.radius + review.minimumRadius * 0.5) }
                     }.disabled(!review.atOriginFrame).buttonStyle(.bordered)
                 }
+                Toggle("짧은 예측·재추적", isOn: Binding(get: { review.enablePrediction }, set: {
+                    review.enablePrediction = $0; review.report = nil; review.reportURL = nil
+                    review.message = "설정을 바꿨습니다. ‘공 이동 분석’을 눌러 다시 확인하세요."
+                })).font(.footnote)
+                Text("민트: 관측 후보 · 주황 점선: 추정\n추정은 짧게만 표시하며 불확실해지면 멈춥니다.").font(.caption).foregroundStyle(.secondary)
                 Button("공 이동 분석") { review.analyze() }
                     .buttonStyle(.borderedProminent).tint(.mint).foregroundStyle(.black)
                     .disabled(review.loadingFrame)
@@ -218,16 +223,19 @@ private struct ShotFrameView: View {
                         }
                     }
                     if showTrail, let observations = review.report?.observations {
-                        var previous: (point: CGPoint, frame: Int)?
+                        var previous: (point: CGPoint, frame: Int, estimated: Bool)?
                         for observation in observations where observation.time <= review.time + 0.0001 {
-                            guard let ball = observation.ball else { previous = nil; continue }
+                            guard let ball = observation.ball ?? observation.estimatedBall else { previous = nil; continue }
+                            let estimated = observation.ball == nil
                             let point = CGPoint(x: rect.minX + ball.x * rect.width, y: rect.minY + ball.y * rect.height)
-                            if let prior = previous, prior.frame + 1 == observation.frame {
+                            if let prior = previous, prior.frame + 1 == observation.frame, observation.connectFromPrevious != false {
                                 var path = Path(); path.move(to: prior.point); path.addLine(to: point)
-                                context.stroke(path, with: .color(.mint), lineWidth: 2)
+                                if estimated || prior.estimated {
+                                    context.stroke(path, with: .color(.orange), style: StrokeStyle(lineWidth: 2, dash: [4, 4]))
+                                } else { context.stroke(path, with: .color(.mint), lineWidth: 2) }
                             }
-                            context.fill(Path(ellipseIn: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)), with: .color(.mint))
-                            if abs(observation.time - review.time) < 0.5 / max(1, review.nominalFPS),
+                            if !estimated { context.fill(Path(ellipseIn: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)), with: .color(.mint)) }
+                            if !estimated, abs(observation.time - review.time) < 0.5 / max(1, review.nominalFPS),
                                let major = observation.major, let minor = observation.minor, let angle = observation.angle {
                                 let half = max(0, major - minor) * rect.width * 0.5
                                 var streak = Path()
@@ -236,7 +244,7 @@ private struct ShotFrameView: View {
                                 context.stroke(streak, with: .color(.mint.opacity(0.35)),
                                     style: StrokeStyle(lineWidth: max(2, minor * rect.width), lineCap: .round))
                             }
-                            previous = (point, observation.frame)
+                            previous = (point, observation.frame, estimated)
                         }
                     }
                 }.allowsHitTesting(false)

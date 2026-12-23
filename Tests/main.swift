@@ -144,3 +144,25 @@ let decoded = try JSONDecoder().decode(ShotAnalysisReport.self, from: encoded)
 check(decoded.candidateCount == report.candidateCount, "Reports must be readable after export")
 print("PASS: encoded 240fps fixture, portrait transform, actual frame timestamps, loss, JSON round trip")
 print("PASS: irregular and full-clip source PTS stepping, encoded frame index, no thumbnail-feedback loop")
+
+func measured(_ i: Int) -> ShotObservation {
+    ShotObservation(frame: i, time: Double(i) / 30, ball: Ball(x: 100 + Double(i) * 2, y: 220 - Double(i) * 3, radius: 2), phase: "observed_candidate", major: 4, minor: 4)
+}
+let gap = ShotGapEstimator(width: 640, height: 480)
+for i in 0..<8 { gap.process(measured(i)) { _ in [] } }
+for i in 8..<35 { gap.process(ShotObservation(frame: i, time: Double(i) / 30, ball: nil, phase: "ball_candidate_lost")) { _ in [] } }
+check(gap.results.prefix(8).allSatisfy { $0.ball != nil && $0.estimatedBall == nil }, "Baseline observations must remain observations")
+check(gap.results.dropFirst(8).allSatisfy { $0.ball == nil }, "Forecast coordinates cannot become detections without image evidence")
+check(gap.results.filter { $0.estimatedBall != nil }.count > 0 && gap.results.last!.estimatedBall == nil, "A useful forecast must terminate at its uncertainty/horizon limit")
+let reacquire = ShotGapEstimator(width: 640, height: 480)
+for i in 0..<8 { reacquire.process(measured(i)) { _ in [] } }
+for i in 8..<11 {
+    reacquire.process(ShotObservation(frame: i, time: Double(i) / 30, ball: nil, phase: "ball_candidate_lost")) { estimate in
+        guard var p = estimate?.point else { return [] }; p.frame = Int32(i); return [p]
+    }
+}
+check(reacquire.results.suffix(3).allSatisfy { $0.phase == "reacquired_candidate" && $0.ball != nil && $0.estimatedBall == nil }, "Three consistent moving image candidates can be confirmed, retaining separate provenance")
+let gapJSON = try JSONEncoder().encode(gap.results)
+let restoredGap = try JSONDecoder().decode([ShotObservation].self, from: gapJSON)
+check(restoredGap.filter { $0.estimatedBall != nil }.count == gap.results.filter { $0.estimatedBall != nil }.count, "Prediction provenance survives export")
+print("PASS: baseline immutability, prediction/detection separation, bounded tail, confirmed reacquisition, prediction JSON")
