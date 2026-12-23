@@ -14,33 +14,39 @@ int sf_fit(const SBPoint *p,int count,int width,int height,SFForecast *m){
     SBPoint last=p[count-1];int start=count-1;
     while(start>0&&count-start<24&&last.time-p[start-1].time<=0.32)start--;
     if(count-start<5||last.time-p[start].time<0.045)return 0;
-    double sx=0,sy=0,den=0,weight=1;
-    for(int i=count-2;i>=start;i--){
-        double dt=p[i].time-last.time;
-        if(p[i+1].time-p[i].time>0.12)return 0;
-        sx+=weight*dt*(p[i].x-last.x);sy+=weight*dt*(p[i].y-last.y);den+=weight*dt*dt;weight*=0.75;
+    double footprint=mx(1.2,last.minor*0.3),vx=0,vy=0,tau=1000,best=1e99;
+    const double decays[]={1000,3,1.5,0.8,0.45,0.25,0.16,0.12};
+    // Fit the SAME anchored damped model used for forecasting. A linear residual test
+    // would incorrectly reject normal perspective deceleration before the gap.
+    for(int candidate=0;candidate<8;candidate++){
+        double trial=decays[candidate],sx=0,sy=0,den=0,weight=1,residual=0,weights=0;
+        for(int i=count-2;i>=start;i--){
+            if(p[i+1].time-p[i].time>0.12)return 0;
+            double phi=-trial*expm1((last.time-p[i].time)/trial);
+            sx+=weight*phi*(p[i].x-last.x);sy+=weight*phi*(p[i].y-last.y);den+=weight*phi*phi;weight*=0.75;
+        }
+        if(den<1e-10)continue;
+        double cx=sx/den,cy=sy/den;weight=1;
+        for(int i=count-2;i>=start;i--){
+            double phi=-trial*expm1((last.time-p[i].time)/trial);
+            residual+=weight*(pow(p[i].x-last.x-cx*phi,2)+pow(p[i].y-last.y-cy*phi,2));weights+=weight;weight*=0.75;
+        }
+        double score=sqrt(residual/mx(1,weights))+footprint*0.035/trial;
+        if(score<best){best=score;vx=cx;vy=cy;tau=trial;}
     }
-    if(den<1e-10)return 0;
-    double span=last.time-p[count-3].time;
-    if(span<1e-5)return 0;
-    double vx=0.75*(last.x-p[count-3].x)/span+0.25*sx/den;
-    double vy=0.75*(last.y-p[count-3].y)/span+0.25*sy/den;
-    double speed=hypot(vx,vy),footprint=mx(1.2,last.minor*0.3);
+    double speed=hypot(vx,vy);
     if(!isfinite(speed)||speed<2||hypot(last.x-p[start].x,last.y-p[start].y)<mx(3,footprint*2))return 0;
     double totalx=last.x-p[start].x,totaly=last.y-p[start].y;
     if((vx*totalx+vy*totaly)/(speed*hypot(totalx,totaly))<0.9)return 0;
     double residual=0;
     for(int i=start;i<count-1;i++){
-        double dt=p[i].time-last.time,dx=p[i+1].x-p[i].x,dy=p[i+1].y-p[i].y,d=hypot(dx,dy);
+        double phi=-tau*expm1((last.time-p[i].time)/tau),dx=p[i+1].x-p[i].x,dy=p[i+1].y-p[i].y,d=hypot(dx,dy);
         if(d>footprint*2&&(dx*vx+dy*vy)/(d*speed)<0.8)return 0;
-        residual+=pow(p[i].x-last.x-vx*dt,2)+pow(p[i].y-last.y-vy*dt,2);
+        residual+=pow(p[i].x-last.x-vx*phi,2)+pow(p[i].y-last.y-vy*phi,2);
     }
     double noise=mx(footprint,sqrt(residual/(count-start-1))*0.5);
     double limit=bound(hypot(width,height)*0.012,8,24);
     if(noise>limit*0.45)return 0;
-    double early=hypot(p[start+2].x-p[start].x,p[start+2].y-p[start].y)/(p[start+2].time-p[start].time);
-    double recent=hypot(last.x-p[count-3].x,last.y-p[count-3].y)/span,tau=3;
-    if(early>0&&recent/early<0.95)tau=bound(-(last.time-p[start].time)*0.65/log(mx(0.05,recent/early)),0.12,1.5);
     m->valid=1;m->width=width;m->height=height;m->origin=last;
     m->vx=vx;m->vy=vy;m->tau=tau;m->noise=noise;m->horizon=0.4;m->limit=limit;
     return 1;
@@ -76,12 +82,21 @@ int sf_reanchor(SFForecast *m,const SBPoint *p,int n){
     if(dt<0.007||dt>0.16||hypot(dx,dy)<mx(2,p[n-1].minor*0.5))return 0;
     double vx=dx/dt,vy=dy/dt,speed=hypot(vx,vy),old=hypot(m->vx,m->vy);
     if(old<=0||(vx*m->vx+vy*m->vy)/(speed*old)<0.85)return 0;
+    double elapsed=p[n-1].time-m->origin.time,decay=exp(-elapsed/m->tau);
+    double noise=mx(1.2,p[n-1].minor*0.35),expected=old*decay,residual=0;
+    if(speed>expected*2+noise*2/dt||speed<mx(0,expected*0.15-noise/dt))return 0;
     for(int i=0;i<n;i++){
         if(i>0&&(p[i].time<=p[i-1].time||p[i].frame<=p[i-1].frame))return 0;
         if(sf_match(m,p[i].time,p+i,1)!=0)return 0;
+        SFEstimate estimate;sf_at(m,p[i].time,&estimate);
+        residual+=pow(p[i].x-estimate.point.x,2)+pow(p[i].y-estimate.point.y,2);
+        if(i>0){
+            double step=p[i].time-p[i-1].time,sx=p[i].x-p[i-1].x,sy=p[i].y-p[i-1].y;
+            double along=(sx*m->vx+sy*m->vy)/old,lateral=fabs(sx*m->vy-sy*m->vx)/old;
+            if(hypot(sx,sy)>expected*step*2+noise*2||along < -noise||lateral>noise*1.5+mx(0,along)*0.5)return 0;
+        }
     }
-    double elapsed=p[n-1].time-m->origin.time,decay=exp(-elapsed/m->tau);
     m->vx=vx*0.7+m->vx*decay*0.3;m->vy=vy*0.7+m->vy*decay*0.3;
-    m->origin=p[n-1];m->noise=mx(1.2,m->origin.minor*0.3);
+    m->origin=p[n-1];m->noise=mx(mx(1.2,m->origin.minor*0.3),sqrt(residual/n)*0.35);
     return 1;
 }

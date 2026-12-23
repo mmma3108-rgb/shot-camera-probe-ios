@@ -33,7 +33,25 @@ int main(void){
     CHECK(sf_match(&m,t,candidates,2)==-1,"ambiguous candidates are not reacquired");
     SBPoint recovered[3];
     for(int i=0;i<3;i++){CHECK(sf_at(&m,p[7].time+0.05+i/30.0,&e),"candidate within bounded gap");recovered[i]=e.point;recovered[i].frame=10+i;}
+    SFForecast stable=m;
     CHECK(sf_reanchor(&m,recovered,3),"three actual consistent moving observations permit reanchor");
+    SBPoint zigzag[3];
+    for(int i=0;i<3;i++){
+        CHECK(sf_at(&stable,p[7].time+0.2+i/30.0,&e),"zigzag test is inside the time limit");
+        zigzag[i]=e.point;zigzag[i].frame=20+i;zigzag[i].x+=i==1?4:-4;
+    }
+    CHECK(!sf_reanchor(&stable,zigzag,3),"spatially close zigzag objects cannot reset uncertainty");
+    for(int i=0;i<12;i++){
+        double t=i/60.0,integral=0.25*(1-exp(-t/0.25));
+        p[i]=(SBPoint){i,t,180+50*integral,300-250*integral,2,4,4,0,1};
+    }
+    CHECK(sf_fit(p,12,640,480,&m),"fit perspective-like slowing without a false linear-residual rejection");
+    double future=p[11].time+0.1,integral=0.25*(1-exp(-future/0.25));
+    CHECK(sf_at(&m,future,&e)&&hypot(e.point.x-(180+50*integral),e.point.y-(300-250*integral))<1,"causal holdout on a damped curve");
+    SFEstimate original=e;
+    for(int i=0;i<12;i++){double x=p[i].x;p[i].x=p[i].y;p[i].y=640-x;}
+    CHECK(sf_fit(p,12,480,640,&m)&&sf_at(&m,future,&e),"rotated coordinates fit");
+    CHECK(hypot(e.point.x-original.point.y,e.point.y-(640-original.point.x))<0.001,"rotation cannot turn a forecast into a fall");
     for(int i=0;i<8;i++)p[i].x=100,p[i].y=100;
     CHECK(!sf_fit(p,8,640,480,&m),"stationary dots do not seed a trajectory");
     p[3].time=p[2].time;CHECK(!sf_fit(p,8,640,480,&m),"duplicate time rejected");

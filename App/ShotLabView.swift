@@ -77,7 +77,7 @@ struct ShotLabView: View {
     private var controls: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("SHOT · 공 이동 분석 0.5").font(.title3.bold())
+                Text("SHOT Preview · 공 이동 분석 0.5").font(.title3.bold())
                 if review.url == nil { captureControls } else { reviewControls }
                 Text(review.url == nil ? camera.recordingMessage : review.message).font(.footnote).foregroundStyle(.mint)
                 if review.busy { ProgressView(value: review.progress) }
@@ -102,7 +102,7 @@ struct ShotLabView: View {
                 ForEach(review.clips.prefix(6), id: \.self) { url in
                     Button(url.lastPathComponent) { open(url) }.font(.caption).lineLimit(1).disabled(blocked)
                 }
-                Text("카메라를 고정하고 한 영상에 한 번 스윙하세요.\n민트색 점·선은 영상에서 찾은 이동 후보입니다. 공을 놓치면 표시가 끝납니다.\n파일 앱 → 나의 iPhone → Shot Camera Probe → ShotClips에 원본과 분석을 보관합니다.")
+                Text("카메라를 고정하고 한 영상에 한 번 스윙하세요.\n민트색 점·선은 영상에서 찾은 이동 후보입니다. 공을 놓치면 표시가 끝납니다.\n파일 앱 → 나의 iPhone → SHOT Preview → ShotClips에 원본과 분석을 보관합니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }

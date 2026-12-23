@@ -53,8 +53,8 @@ final class ShotGapEstimator {
             let p = imageCandidates[Int(match)]
             if let last = pending.last, observation.time - last.point.time > 0.07 { pending.removeAll() }
             pending.append((results.count, p))
-            if pending.count > 12 { pending.removeFirst() }
-        } else { pending.removeAll() }
+            while pending.count > 12 || (pending.first.map { observation.time - $0.point.time > 0.16 } ?? false) { pending.removeFirst() }
+        } else if let last = pending.last, observation.time - last.point.time > 0.07 { pending.removeAll() }
         results.append(output)
         if pending.count >= 3 {
             let points = pending.map(\.point)

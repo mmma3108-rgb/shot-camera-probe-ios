@@ -473,17 +473,24 @@ void sb_recovery_reset(SBTracker *t){if(t)t->have_previous=0;}
 int sb_recovery_candidates(SBTracker *t,const uint8_t *g,double time,int frame,double x,double y,double radius,SBPoint *out,int capacity){
     if(!t||!g||!t->state.initialized||!isfinite(time)||!isfinite(x)||!isfinite(y)||!isfinite(radius)||capacity<0)return -1;
     if(!t->have_previous){memcpy(t->previous,g,t->n);t->have_previous=1;return 0;}
-    double differences[4096];int n=0,stride=clampi(t->w/35,12,96);
-    for(int j=0;j<t->h;j+=stride)for(int i=0;i<t->w;i+=stride)if(n<4096)differences[n++]=g[j*t->w+i]-t->previous[j*t->w+i];
-    qsort(differences,n,sizeof(double),compare_double);double offset=differences[n/2];int widespread=0;
+    double differences[4096],reference_differences[4096];int n=0,stride=clampi(t->w/35,12,96);
+    for(int j=0;j<t->h;j+=stride)for(int i=0;i<t->w;i+=stride)if(n<4096){
+        int s=j*t->w+i;differences[n]=g[s]-t->previous[s];reference_differences[n++]=g[s]-t->reference[s];
+    }
+    qsort(differences,n,sizeof(double),compare_double);qsort(reference_differences,n,sizeof(double),compare_double);
+    double offset=differences[n/2],reference_offset=reference_differences[n/2];int widespread=0;
     for(int i=0;i<n;i++)widespread+=fabs(differences[i]-offset)>26;
     if(widespread>n*0.42){memcpy(t->previous,g,t->n);return -1;}
     int count=0;
     if(radius>0&&out&&capacity>0){
         radius=clip(radius,3,64);t->frame=frame;t->previous_time=time;
         Candidate candidates[SB_CANDIDATES];
-        count=extract(t,g,offset,0,clampi((int)floor(x-radius),0,t->w-1),clampi((int)floor(y-radius),0,t->h-1),
+        // In a tightly forecast-gated ROI, a ball may change from brighter to darker
+        // than the background (for example a yellow ball entering a bright sky).
+        double polarity=t->seed_polarity;t->seed_polarity=-1;
+        count=extract(t,g,offset,reference_offset,clampi((int)floor(x-radius),0,t->w-1),clampi((int)floor(y-radius),0,t->h-1),
                       clampi((int)ceil(x+radius),0,t->w-1),clampi((int)ceil(y+radius),0,t->h-1),candidates);
+        t->seed_polarity=polarity;
         count=clampi(count,0,capacity);
         for(int i=0;i<count;i++){out[i]=candidates[i].p;out[i].time=time;}
     }

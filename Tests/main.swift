@@ -166,3 +166,19 @@ let gapJSON = try JSONEncoder().encode(gap.results)
 let restoredGap = try JSONDecoder().decode([ShotObservation].self, from: gapJSON)
 check(restoredGap.filter { $0.estimatedBall != nil }.count == gap.results.filter { $0.estimatedBall != nil }.count, "Prediction provenance survives export")
 print("PASS: baseline immutability, prediction/detection separation, bounded tail, confirmed reacquisition, prediction JSON")
+let repeatedFrames = ShotGapEstimator(width: 640, height: 480)
+for i in 0..<8 { repeatedFrames.process(measured(i)) { _ in [] } }
+for i in 8...12 {
+    let time = 8.0 / 30 + Double(i - 8) / 60
+    repeatedFrames.process(ShotObservation(frame: i, time: time, ball: nil, phase: "repeated_image")) { estimate in
+        guard i % 2 == 0, var p = estimate?.point else { return [] }; p.frame = Int32(i); return [p]
+    }
+}
+check(repeatedFrames.results.filter { $0.phase == "reacquired_candidate" }.count == 3, "Repeated source images neither count as evidence nor reset short pending confirmations")
+let projectedTail = report.observations.filter { $0.estimatedBall != nil }
+check(!projectedTail.isEmpty, "Encoded rotated fixture must exercise forecast projection")
+let lastObserved = report.observations.last { $0.ball != nil }!.ball!
+check(projectedTail.allSatisfy { $0.ball == nil && $0.estimatedBall!.y < lastObserved.y }, "Raw-coordinate forecasting must remain display-up after portrait metadata rotation")
+let observedOnly = try ShotClipAnalyzer.analyze(url: fixture, seedTime: 0, seed: normalizedSeed, cancellation: ShotCancellation(), enablePrediction: false) { _ in }
+check(observedOnly.estimatedCount == 0 && observedOnly.candidateCount == report.candidateCount, "Prediction can be disabled without changing baseline detections")
+print("PASS: duplicate-image recovery, portrait forecast direction, observed-only fallback")
