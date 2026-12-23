@@ -156,7 +156,7 @@ final class ShotReviewModel: ObservableObject {
     }
     func analyze() {
         guard let url, let seed, !busy, !loadingFrame else { return }
-        playing = false; busy = true; progress = 0; report = nil; reportURL = nil
+        busy = true; playing = false; loadingFrame = false; progress = 0; report = nil; reportURL = nil
         seekID = UUID(); frameGenerator?.cancelAllCGImageGeneration(); cancellation.cancel(); cancellation = ShotCancellation()
         let token = cancellation, session = sessionID, start = seedTime
         let selected = Ball(x: seed.x, y: seed.y, radius: radius)

@@ -153,7 +153,7 @@ struct ShotLabView: View {
                 })).font(.footnote)
                 if !review.automaticOrigin {
                     Text("주황 원을 끌어 중심 이동 · 옆 손잡이로 크기 조절").font(.caption)
-                    if review.atOriginFrame, let image = review.image, let seed = review.seed {
+                    if review.atOriginFrame, !review.loadingFrame, let image = review.image, let seed = review.seed {
                         OriginLoupe(image: image, seed: seed, radius: review.radius).frame(width: 140, height: 140)
                     }
                     HStack {
@@ -203,10 +203,11 @@ private struct ShotFrameView: View {
                               width: imageSize.width * scale, height: imageSize.height * scale)
             return ZStack {
                 Color.black
-                if review.playing {
+                if let image = review.image {
                     ReviewMovieView(player: review.player).frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
-                } else if let image = review.image {
-                    Image(uiImage: image).resizable().frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
+                    if !review.playing && !review.loadingFrame {
+                        Image(uiImage: image).resizable().frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
+                    }
                 }
                 Canvas { context, _ in
                     if let seed = review.seed {
@@ -239,7 +240,7 @@ private struct ShotFrameView: View {
                         }
                     }
                 }.allowsHitTesting(false)
-                if review.atOriginFrame, !review.busy, let seed = review.seed {
+                if review.atOriginFrame, !review.busy, !review.loadingFrame, let seed = review.seed {
                     let center = CGPoint(x: rect.minX + seed.x * rect.width, y: rect.minY + seed.y * rect.height)
                     let radius = max(3, review.radius * rect.width)
                     Circle().fill(.orange.opacity(0.12)).frame(width: 44, height: 44)
