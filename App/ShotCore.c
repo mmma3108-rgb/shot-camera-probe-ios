@@ -53,14 +53,17 @@ static double ring(const uint8_t *g, int w, int h, double x, double y, double ra
 }
 static int compare_double(const void *a, const void *b) { double d=*(const double*)a-*(const double*)b; return (d>0)-(d<0); }
 static int compare_candidate(const void *a, const void *b) {
-    double d=((const Candidate*)a)->selection-((const Candidate*)b)->selection; return (d>0)-(d<0);
+    const Candidate *x=a,*y=b;double d=x->selection-y->selection;
+    if(d!=0)return (d>0)-(d<0);d=x->p.y-y->p.y;if(d!=0)return (d>0)-(d<0);d=x->p.x-y->p.x;return (d>0)-(d<0);
 }
 static int compare_proposal(const void *a, const void *b) {
-    double d=((const Proposal*)a)->beam.rank-((const Proposal*)b)->beam.rank; return (d>0)-(d<0);
+    const Proposal *x=a,*y=b;double d=x->beam.rank-y->beam.rank;
+    if(d!=0)return (d>0)-(d<0);if(x->candidate!=y->candidate)return (x->candidate>y->candidate)-(x->candidate<y->candidate);
+    return (x->beam.node>y->beam.node)-(x->beam.node<y->beam.node);
 }
 
 int sb_locate_seed(const uint8_t *g, int w, int h, double x, double y, double hint, SBPoint *out) {
-    if (!g || !out || w < 8 || h < 8 || !isfinite(x) || !isfinite(y) || !isfinite(hint)) return 0;
+    if (!g || !out || w < 8 || h < 8 || !isfinite(x) || !isfinite(y) || !isfinite(hint) || x<0 || x>=w || y<0 || y>=h || hint<=0 || hint>hi(w,h)) return 0;
     int reach=(int)clip(hi(14, hint*2),14,48);
     int x0=clampi((int)x-reach,0,w-1), x1=clampi((int)x+reach,0,w-1);
     int y0=clampi((int)y-reach,0,h-1), y1=clampi((int)y+reach,0,h-1);
@@ -105,7 +108,7 @@ int sb_locate_seed(const uint8_t *g, int w, int h, double x, double y, double hi
 }
 
 SBTracker *sb_create(int w,int h,double x,double y,double radius,int auto_seed) {
-    if(w<8||h<8||w>4096||h>4096||!isfinite(x)||!isfinite(y)||!isfinite(radius)||radius<=0)return NULL;
+    if(w<8||h<8||w>4096||h>4096||!isfinite(x)||!isfinite(y)||!isfinite(radius)||radius<=0||radius>lo(w,h)*0.25||x<0||x>=w||y<0||y>=h)return NULL;
     SBTracker *t=calloc(1,sizeof(*t));if(!t)return NULL;
     t->w=w;t->h=h;t->n=w*h;t->hint_x=x;t->hint_y=y;t->hint_radius=radius;t->auto_seed=auto_seed;
     t->diagonal=hypot(w,h);t->loss_frame=-1;t->state.departure_frame=-1;t->initial_time=-1;t->previous_time=-1;t->up_y=-1;
@@ -252,11 +255,12 @@ static void remember(SBTracker *t,Beam beam){
 }
 int sb_process(SBTracker *t,const uint8_t *g,double time,int frame){
     if(!t||!g||!isfinite(time))return SB_INVALID;
+    t->state.candidates=0;t->state.body_rejected=0;t->state.duplicate=0;
     if(t->terminal)return t->state.phase;
     if(t->previous_time>=0&&time<=t->previous_time)return SB_INVALID;
     double dt=t->previous_time<0?1.0/120:time-t->previous_time;
     if(t->previous_time>=0&&dt>0.15)return stop(t,SB_SOURCE_GAP);
-    t->previous_time=time;t->frame=frame;t->state.candidates=0;t->state.body_rejected=0;t->state.duplicate=0;
+    t->previous_time=time;t->frame=frame;
     if(t->initial_time<0)t->initial_time=time;
     if(!t->state.initialized){
         SBPoint found={0};int good;
