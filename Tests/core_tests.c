@@ -60,6 +60,40 @@ int main(void){
     for(int i=1;i<100;i++)sb_process(t,image,i/30.0,i);
     CHECK(sb_state(t).phase==SB_SEED_FAILED,"blank origin yields an explicit setup failure");sb_destroy(t);
     CHECK(sb_create(-1,H,0,0,4,1)==NULL,"reject invalid dimensions");
+    // Manual seeds retain their coordinates in low contrast, including a dark shadow.
+    for(int polarity=-1;polarity<=1;polarity+=2){
+        t=sb_create(W,H,160,190,4,0);blank();circle(160,190,4,40+polarity*4);sb_process(t,image,0,0);
+        CHECK(sb_state(t).initialized,"manual low-contrast seed is accepted without auto relocation");
+        CHECK(sb_state(t).seed_x==160&&sb_state(t).seed_radius==4,"manual geometry is preserved exactly");
+        for(int i=1;i<=15;i++){blank();circle(160+i*3,190-i*7,4,i<7?40+polarity*4:130);sb_process(t,image,i/120.0,i);}
+        CHECK(sb_path(t,NULL,0)>=12,"manual shadow ball can move and brighten");sb_destroy(t);
+    }
+    // Once a distant ball vanishes, nearby flickering dots must not extend it sideways.
+    const double ys[]={210,170,140,118,102,90,81,74,68,63,59};
+    t=sb_create(W,H,160,210,10,0);blank();circle(160,210,10,230);sb_process(t,image,0,0);
+    for(int i=1;i<=18;i++){
+        blank();
+        if(i<=10)circle(160,ys[i],fmax(1.3,7-i*0.7),230);
+        else circle(165+(i%2)*3,57-(i-11),1.3,230);
+        sb_process(t,image,i/60.0,i);
+    }
+    n=sb_path(t,NULL,0);CHECK(n>=6,"retain the shrinking distant ball before loss");sb_path(t,points,128);
+    for(int i=0;i<n;i++)CHECK(points[i].frame<=10,"do not follow sideways distant distractors below the original-radius threshold");
+    sb_destroy(t);
+    // Initial direction is not a fixed target line; a sideways launch and gradual curve are valid.
+    t=sb_create(W,H,40,210,4,0);blank();circle(40,210,4,230);sb_process(t,image,0,0);
+    for(int i=1;i<=18;i++){blank();circle(40+i*10,210-i*5+i*i*0.08,3,230);sb_process(t,image,i/120.0,i);}
+    CHECK(sb_path(t,NULL,0)>=15,"retain an oblique launch with gradual curvature");sb_destroy(t);
+
+    t=sb_create(W,H,160,210,3,0);blank();circle(160,210,3,230);sb_process(t,image,0,0);
+    for(int i=1;i<=10;i++){
+        blank();if(i<=4)circle(160,210-i*10,2,230);
+        else{circle(160+(i-4)*3,210-i*10,2,230);circle(160-(i-4)*3,210-i*10,2,230);}
+        sb_process(t,image,i/120.0,i);
+    }
+    CHECK(sb_ambiguous(t),"identify equally supported tails after a common flight");
+    n=sb_path(t,NULL,0);CHECK(n>=2&&n<=4,"preserve the common observed prefix while withholding ambiguous tails");sb_destroy(t);
     puts("PASS: native seed fitting, evidence-only tracking, elongated ball/club separation, ambiguity, exposure, setup failure");
+    puts("PASS: manual shadow geometry, shrinking-ball direction gate, oblique curved launch, ambiguous tail prefix");
     return 0;
 }

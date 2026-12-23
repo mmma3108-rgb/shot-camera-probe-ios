@@ -27,6 +27,7 @@ SB_API void sb_destroy(SBTracker *tracker);
 SB_API SBState sb_state(const SBTracker *tracker);
 SB_API int sb_process(SBTracker *tracker, const uint8_t *gray, double time, int frame);
 SB_API int sb_path(const SBTracker *tracker, SBPoint *points, int capacity);
+SB_API int sb_ambiguous(const SBTracker *tracker);
 SB_API int sb_candidates(const SBTracker *tracker, SBPoint *points, int capacity);
 SB_API int sb_locate_seed(const uint8_t *gray, int width, int height, double x, double y, double hint, SBPoint *point);
 #ifdef __cplusplus

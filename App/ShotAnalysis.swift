@@ -2,8 +2,8 @@ import AVFoundation
 import Foundation
 
 struct ShotAnalysisReport: Codable {
-    var schemaVersion = 2
-    var algorithm = "native_streak_paths_v2"
+    var schemaVersion = 3
+    var algorithm = "native_direction_paths_v3"
     var sourceFile: String
     var seedTime: Double
     var manualOrigin: Ball

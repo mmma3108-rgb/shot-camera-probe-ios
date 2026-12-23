@@ -24,7 +24,7 @@ struct SBTracker {
     Beam beams[SB_BEAMS], best, runner;
     int have_best, have_runner, loss_frame, unique_after_loss, stable_count;
     double initial_time, previous_time, last_unique_time, loss_time;
-    double hint_x, hint_y, hint_radius, seed_mean, seed_energy, diagonal;
+    double hint_x, hint_y, hint_radius, seed_mean, seed_energy, seed_polarity, diagonal;
     double up_x,up_y;
     SBState state;
 };
@@ -135,15 +135,19 @@ static void set_background(SBTracker *t,const uint8_t *g){
         t->background_high[y*t->w+x]=(uint8_t)high;t->background_low[y*t->w+x]=(uint8_t)low;
     }
 }
+static double foreground_delta(const SBTracker *t,const uint8_t *g,int s,double offset){
+    double bright=g[s]-t->background_high[s]-offset;
+    return t->seed_polarity<0?hi(bright,t->background_low[s]-g[s]+offset):bright;
+}
 
 static int extract(SBTracker *t,const uint8_t *g,double previous_offset,double reference_offset,
                    int x0,int y0,int x1,int y1,Candidate *output) {
     int rw=x1-x0+1,rh=y1-y0+1,n=rw*rh,w=t->w;
-    double threshold=clip(t->state.seed_contrast*0.07,4,11), body_threshold=clip(t->state.seed_contrast*0.12,12,25);
+    double threshold=clip(t->state.seed_contrast*0.07,(!t->auto_seed&&t->state.seed_contrast<5)?2.5:4,11), body_threshold=clip(t->state.seed_contrast*0.12,12,25);
     memset(t->body,0,n);
     for(int y=0;y<rh;y++)for(int x=0;x<rw;x++){
         int p=y*rw+x,s=(y+y0)*w+x+x0;
-        double d=g[s]-t->background_high[s]-reference_offset;
+        double d=foreground_delta(t,g,s,reference_offset);
         t->mask[p]=d>=threshold;
         t->body_raw[p]=d>=body_threshold || g[s]-t->background_low[s]-reference_offset<=-body_threshold;
     }
@@ -190,7 +194,7 @@ static int extract(SBTracker *t,const uint8_t *g,double previous_offset,double r
         while(head<count){
             int p=t->queue[head++],x=p%rw,y=p/rw,s=(y+y0)*w+x+x0;
             sx+=x;sy+=y;sxx+=x*x;syy+=y*y;sxy+=x*y;
-            energy+=hi(0,g[s]-t->background_high[s]-reference_offset);
+            energy+=hi(0,foreground_delta(t,g,s,reference_offset));
             motion+=fabs(g[s]-t->previous[s]-previous_offset);
             linked+=t->body[p]==2;
             for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
@@ -204,7 +208,8 @@ static int extract(SBTracker *t,const uint8_t *g,double previous_offset,double r
         double angle=0.5*atan2(2*c,a-b), cx=x0+mx,cy=y0+my;
         if(minor>hi(4,r*3.2)||major>lo(t->diagonal*0.40,hi(80,r*100)))continue;
         if(linked>count*0.2){t->state.body_rejected++;continue;}
-        double er=energy/hi(1,t->seed_energy);
+        // A ball leaving shadow can become much brighter than the manually selected origin.
+        double er=energy/(t->state.seed_contrast<5?hi(t->seed_energy,seed_area*24):hi(1,t->seed_energy));
         if(er>5.0)continue;
         double penalty=hi(0,log(hi(1,minor/(r*2))))*2.5+hi(0,log(hi(1,er/1.8)))+0.08*hi(0,log(hi(1,r*2/minor)))-0.16*lo(2,log(hi(1,major/minor)));
         double proximity=1e9;
@@ -236,13 +241,46 @@ static double local_change(SBTracker *t,const uint8_t *g,double x,double y,doubl
     return total/hi(1,count);
 }
 static double rank_beam(Beam b){return b.cost/hi(1,b.count)-lo(30,b.count)*0.16+b.misses*0.65;}
+typedef struct { double vx,vy,x,y,length; } Motion;
+static Motion recent_motion(const SBTracker *t,Beam beam){
+    SBPoint last=t->nodes[beam.node].point,anchor=last;
+    double sw=0,st=0,sx=0,sy=0,stt=0,stx=0,sty=0,weight=1;
+    int node=beam.node;
+    // Weighted time regression, not a noisy angle between just two one-pixel displacements.
+    for(int i=0;i<5&&node>=0;i++){
+        SBPoint p=t->nodes[node].point;double dt=p.time-last.time;
+        sw+=weight;st+=weight*dt;sx+=weight*p.x;sy+=weight*p.y;
+        stt+=weight*dt*dt;stx+=weight*dt*p.x;sty+=weight*dt*p.y;
+        anchor=p;node=t->nodes[node].previous;weight*=0.7;
+    }
+    double denom=sw*stt-st*st;
+    Motion m={0,0,anchor.x,anchor.y,hypot(last.x-anchor.x,last.y-anchor.y)};
+    if(denom>1e-12){m.vx=(sw*stx-st*sx)/denom;m.vy=(sw*sty-st*sy)/denom;}
+    return m;
+}
+static int continuous_motion(Motion m,SBPoint last,SBPoint p,double *cost){
+    double speed=hypot(m.vx,m.vy),gap=p.time-last.time;
+    if(speed<=0||gap<=0)return 0;
+    double ux=m.vx/speed,uy=m.vy/speed,dx=p.x-last.x,dy=p.y-last.y,d=hypot(dx,dy);
+    // Uncertainty follows the RECENT footprint, never the ball's original near-camera radius.
+    double noise=hi(0.85,lo(last.minor,p.minor)*0.22+lo(last.major,p.major)*0.025);
+    double expected=speed*gap,along=dx*ux+dy*uy,lateral=fabs(dx*uy-dy*ux);
+    double cone=tan(22*SB_PI/180);
+    if(along < -noise*0.6 || lateral>noise*1.5+hi(0,along)*cone)return 0;
+    if(d>expected*1.65+noise*2 || d<hi(0.7,expected*0.13-noise))return 0;
+    double ax=p.x-m.x,ay=p.y-m.y,ad=hypot(ax,ay);
+    double allowance=22*SB_PI/180+atan2(noise*1.5,hi(1,m.length));
+    if(ad>noise*2 && (ax*ux+ay*uy)/ad<cos(allowance))return 0;
+    *cost+=lateral/hi(1,expected+noise)*1.1+fabs(d-expected)/hi(1,expected+noise)*0.25;
+    return 1;
+}
 static int same_path(const SBTracker *t,Beam a,Beam b){
-    int an=a.node,bn=b.node;
+    int an=a.node,bn=b.node,overlap=0;
     while(an>=0&&bn>=0){SBPoint x=t->nodes[an].point,y=t->nodes[bn].point;
-        if(x.frame==y.frame){if(hypot(x.x-y.x,x.y-y.y)<hi(3,t->state.seed_radius))return 1;an=t->nodes[an].previous;bn=t->nodes[bn].previous;}
+        if(x.frame==y.frame){if(hypot(x.x-y.x,x.y-y.y)>hi(1,lo(x.minor,y.minor)*0.25))return 0;overlap++;an=t->nodes[an].previous;bn=t->nodes[bn].previous;}
         else if(x.frame>y.frame)an=t->nodes[an].previous;else bn=t->nodes[bn].previous;
     }
-    return 0;
+    return overlap>0;
 }
 static void remember(SBTracker *t,Beam beam){
     if(beam.count<2)return;
@@ -268,9 +306,9 @@ int sb_process(SBTracker *t,const uint8_t *g,double time,int frame){
         else{found.x=t->hint_x;found.y=t->hint_y;found.radius=t->hint_radius;good=1;}
         if(good){
             double r=found.radius,inner=disk(g,t->w,t->h,found.x,found.y,r*0.6),contrast=inner-ring(g,t->w,t->h,found.x,found.y,hi(3,r*2.1));
-            if(contrast>=5){
-                t->state.initialized=1;t->state.seed_x=found.x;t->state.seed_y=found.y;t->state.seed_radius=r;t->state.seed_contrast=contrast;
-                t->seed_mean=inner;t->seed_energy=contrast*SB_PI*r*r;
+            if(t->auto_seed?contrast>=5:fabs(contrast)>=1.5){
+                t->state.initialized=1;t->state.seed_x=found.x;t->state.seed_y=found.y;t->state.seed_radius=r;t->state.seed_contrast=fabs(contrast);
+                t->seed_mean=inner;t->seed_energy=hi(2,fabs(contrast))*SB_PI*r*r;t->seed_polarity=contrast>=0?1:-1;
                 set_background(t,g);memcpy(t->previous,g,t->n);t->last_unique_time=time;t->have_previous=1;t->stable_count=1;
                 t->state.phase=SB_WAITING;return SB_WAITING;
             }
@@ -297,7 +335,7 @@ int sb_process(SBTracker *t,const uint8_t *g,double time,int frame){
         t->state.duplicate=1;t->state.phase=SB_DUPLICATE;return SB_DUPLICATE;
     }
     double inner=disk(g,t->w,t->h,sx,sy,r*0.6),contrast=inner-ring(g,t->w,t->h,sx,sy,hi(3,r*2.1));
-    int at_origin=contrast>=hi(4,t->state.seed_contrast*0.38)&&fabs(inner-t->seed_mean-reference_offset)<hi(35,t->state.seed_contrast*0.7);
+    int at_origin=contrast*t->seed_polarity>=hi(t->auto_seed?4:0.6,t->state.seed_contrast*0.38)&&fabs(inner-t->seed_mean-reference_offset)<hi(35,t->state.seed_contrast*0.7);
     if(at_origin&&!t->have_best){
         t->beam_count=0;t->loss_frame=-1;t->unique_after_loss=0;t->stable_count++;
         set_background(t,g);memcpy(t->previous,g,t->n);t->last_unique_time=time;t->state.phase=SB_WAITING;return SB_WAITING;
@@ -327,12 +365,14 @@ int sb_process(SBTracker *t,const uint8_t *g,double time,int frame){
             double align=alignment(&p,dx,dy);
             if(p.major/p.minor>1.8 && align<0.78)continue;
             double score=candidates[i].penalty+(p.major/p.minor>1.8?(1-align)*2:0)+dist/t->diagonal*0.15;
+            score+=0.35*hi(0,log(hi(1,r*1.2/p.minor)));
             Beam b={-1,-1,1,0,t->loss_frame,score,0,dx,dy};b.rank=rank_beam(b);
             proposals[proposals_count++]=(Proposal){b,i};
         }
     }
     for(int b=0;b<t->beam_count;b++){
         Beam old=t->beams[b];SBPoint last=t->nodes[old.node].point;
+        Motion recent=recent_motion(t,old);
         double gap=time-last.time;
         if(gap>hi(0.10,dt*3.2)){remember(t,old);continue;}
         for(int i=0;i<count;i++){
@@ -342,17 +382,14 @@ int sb_process(SBTracker *t,const uint8_t *g,double time,int frame){
             if(hypot(p.x-sx,p.y-sy)+r*2<hypot(last.x-sx,last.y-sy))continue;
             double score=candidates[i].penalty,align=alignment(&p,dx,dy);
             if(p.major/p.minor>1.8){if(align<0.75)continue;score+=(1-align)*2;}
-            if(old.count>=2){
+            if(old.count>=3){
+                if(!continuous_motion(recent,last,p,&score))continue;
+            }else if(old.count>=2){
                 SBPoint prev=t->nodes[old.previous].point;double px=last.x-prev.x,py=last.y-prev.y,pd=hypot(px,py);
                 double cosine=(dx*px+dy*py)/hi(0.001,d*pd);
-                double initial=(dx*old.first_dx+dy*old.first_dy)/hi(0.001,d*hypot(old.first_dx,old.first_dy));
-                if(d>r*1.2 && pd>r*1.2 && (cosine<0.72||initial<0.55))continue;
+                if(cosine<0.72)continue;
                 double factor=gap/hi(0.001,last.time-prev.time);
                 if(old.count>=3 && d>hi(r*4,pd*factor*1.55))continue;
-                double initial_length=hi(0.001,hypot(old.first_dx,old.first_dy));
-                double forward=((p.x-sx)*old.first_dx+(p.y-sy)*old.first_dy)/initial_length;
-                double lateral=fabs((p.x-sx)*old.first_dy-(p.y-sy)*old.first_dx)/initial_length;
-                if(forward>r*10 && lateral>hi(r*4,forward*0.045+p.minor*1.5))continue;
                 double error=hypot(dx-px*factor,dy-py*factor);
                 if(error>hi(r*7,pd*1.8))continue;
                 score+=(1-clip(cosine,-1,1))*1.4+error/hi(r*8,pd*2)*0.25;
@@ -368,13 +405,24 @@ int sb_process(SBTracker *t,const uint8_t *g,double time,int frame){
         else remember(t,old);
     }
     qsort(proposals,proposals_count,sizeof(Proposal),compare_proposal);
+    // A club can move one frame before the actual ball. Keep two fresh launch hypotheses
+    // during the short departure window instead of filling all slots with earlier clutter.
+    if(t->unique_after_loss>1&&t->unique_after_loss<=3){
+        int fresh=0;
+        for(int i=0;i<proposals_count&&fresh<2;i++)if(proposals[i].candidate>=0&&proposals[i].beam.count==1){
+            int continuation=0;
+            for(int j=0;j<proposals_count;j++)if(proposals[j].candidate==proposals[i].candidate&&proposals[j].beam.count>1){continuation=1;break;}
+            if(continuation)continue;
+            Proposal p=proposals[i];memmove(proposals+fresh+1,proposals+fresh,(size_t)(i-fresh)*sizeof(Proposal));proposals[fresh++]=p;
+        }
+    }
     int selected=0;
     for(int i=0;i<proposals_count&&selected<SB_BEAMS;i++){
         Proposal p=proposals[i];int duplicate=0;
         for(int k=0;k<selected;k++){
             Beam other=t->beams[k];
             if(p.candidate>=0&&other.node>=0){SBPoint q=t->nodes[other.node].point;
-                if(q.frame==frame&&hypot(q.x-candidates[p.candidate].p.x,q.y-candidates[p.candidate].p.y)<r*0.4)duplicate=1;
+                if(q.frame==frame&&hypot(q.x-candidates[p.candidate].p.x,q.y-candidates[p.candidate].p.y)<hi(0.6,lo(q.minor,candidates[p.candidate].p.minor)*0.2))duplicate=1;
             }
         }
         if(duplicate)continue;
@@ -393,11 +441,24 @@ int sb_process(SBTracker *t,const uint8_t *g,double time,int frame){
     if(t->have_best&&time-t->nodes[t->best.node].point.time>hi(0.18,dt*4.2))return stop(t,SB_LOST);
     t->state.phase=t->have_best?SB_FLIGHT:SB_PENDING;return t->state.phase;
 }
+int sb_ambiguous(const SBTracker *t){
+    return t&&t->have_best&&t->have_runner&&!same_path(t,t->best,t->runner)&&fabs(t->best.rank-t->runner.rank)<0.12;
+}
 int sb_path(const SBTracker *t,SBPoint *out,int capacity){
     if(!t||!t->have_best||t->best.count<2)return 0;
-    if(t->have_runner&&!same_path(t,t->best,t->runner)&&fabs(t->best.rank-t->runner.rank)<0.12)return -1;
-    int count=t->best.count;if(!out||capacity<count)return count;
-    int node=t->best.node;
+    int node=t->best.node,count=t->best.count;
+    if(sb_ambiguous(t)){
+        int other=t->runner.node;
+        while(node>=0&&other>=0&&node!=other){
+            int a=t->nodes[node].point.frame,b=t->nodes[other].point.frame;
+            if(a>=b)node=t->nodes[node].previous;
+            if(b>=a)other=t->nodes[other].previous;
+        }
+        if(node<0||other<0)return -1;
+        count=0;for(int n=node;n>=0;n=t->nodes[n].previous)count++;
+        if(count<2)return -1;
+    }
+    if(!out||capacity<count)return count;
     for(int i=count-1;i>=0;i--){if(node<0)return 0;out[i]=t->nodes[node].point;node=t->nodes[node].previous;}
     return count;
 }

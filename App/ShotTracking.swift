@@ -32,7 +32,7 @@ final class ShotTracker {
         return Ball(x: state.seed_x, y: state.seed_y, radius: state.seed_radius)
     }
     var stoppedReason: String? {
-        if state.phase >= SB_LOST && sb_path(core, nil, 0) < 0 { return "ambiguous_candidates" }
+        if state.phase >= SB_LOST && sb_ambiguous(core) != 0 { return "ambiguous_candidates" }
         switch Int(state.phase) {
         case SB_LOST: return "ball_candidate_lost"
         case SB_NO_DEPARTURE: return "departure_without_visible_ball"
@@ -44,7 +44,7 @@ final class ShotTracker {
         default: return nil
         }
     }
-    var finalReason: String { sb_path(core, nil, 0) < 0 ? "ambiguous_candidates" : (stoppedReason ?? "window_ended") }
+    var finalReason: String { sb_ambiguous(core) != 0 ? "ambiguous_candidates" : (stoppedReason ?? "window_ended") }
     func process(_ gray: [UInt8], time: Double, frame: Int) -> ShotObservation {
         guard gray.count == width * height else { return ShotObservation(frame: frame, time: time, ball: nil, phase: "invalid_input") }
         let phase = gray.withUnsafeBufferPointer { pixels in sb_process(core, pixels.baseAddress, time, Int32(frame)) }

@@ -2,6 +2,7 @@ import SwiftUI
 import PhotosUI
 import CoreTransferable
 import UniformTypeIdentifiers
+import AVFoundation
 
 struct ImportedShotMovie: Transferable {
     let url: URL
@@ -21,7 +22,6 @@ struct ShotLabView: View {
     @State private var selectedVideo: PhotosPickerItem?
     @State private var filePicker = false
     @State private var showTrail = true
-    private let playback = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
     private var blocked: Bool { camera.recording || camera.finishingRecording || review.busy }
 
     var body: some View {
@@ -54,10 +54,6 @@ struct ShotLabView: View {
                 try FileManager.default.copyItem(at: source, to: destination); open(destination)
             } catch { review.message = error.localizedDescription }
         }
-        .onReceive(playback) { _ in if review.playing && !review.busy && !review.loadingFrame {
-            if review.time >= review.duration - 1 / max(1, review.nominalFPS) { review.playing = false }
-            else { review.step(1) }
-        } }
     }
     @ViewBuilder private var scene: some View {
         if review.url != nil {
@@ -81,7 +77,7 @@ struct ShotLabView: View {
     private var controls: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("SHOT · 공 이동 분석 0.3").font(.title3.bold())
+                Text("SHOT · 공 이동 분석 0.4").font(.title3.bold())
                 if review.url == nil { captureControls } else { reviewControls }
                 Text(review.url == nil ? camera.recordingMessage : review.message).font(.footnote).foregroundStyle(.mint)
                 if review.busy { ProgressView(value: review.progress) }
@@ -142,19 +138,29 @@ struct ShotLabView: View {
                 .font(.system(.caption, design: .monospaced))
             if review.duration > 0 {
                 Slider(value: Binding(get: { review.time }, set: { review.playing = false; review.seek($0) }),
-                       in: 0...max(0.001, review.duration - 1 / max(1, review.nominalFPS)), step: 1 / max(1, review.nominalFPS))
+                       in: 0...max(0.001, review.duration))
             }
             HStack {
                 Button("−1 프레임") { review.playing = false; review.step(-1) }
-                Button(review.playing ? "정지" : "느리게 보기") { review.playing.toggle() }
+                Button(review.playing ? "정지" : "느리게 보기 · ¼배속") { review.playing.toggle() }.disabled(review.loadingFrame)
                 Button("+1 프레임") { review.playing = false; review.step(1) }
             }.buttonStyle(.bordered).font(.caption)
             if review.seed != nil {
                 Text("출발 전 공 지정: \(review.seedTime, specifier: "%.3f")초").font(.caption)
-                Toggle("공 중심·크기 자동 맞춤", isOn: $review.automaticOrigin).font(.footnote)
+                Button("지정한 공 위치로 이동") { review.playing = false; review.seek(review.seedTime) }.font(.caption)
+                Toggle("공 중심·크기 자동 맞춤 · 선택", isOn: Binding(get: { review.automaticOrigin }, set: {
+                    review.automaticOrigin = $0; review.report = nil; review.reportURL = nil
+                })).font(.footnote)
                 if !review.automaticOrigin {
-                    Text("주황 원을 공 테두리에 맞춰 주세요.").font(.caption)
-                    Slider(value: $review.radius, in: 0.0015...0.025)
+                    Text("주황 원을 끌어 중심 이동 · 옆 손잡이로 크기 조절").font(.caption)
+                    if review.atOriginFrame, let image = review.image, let seed = review.seed {
+                        OriginLoupe(image: image, seed: seed, radius: review.radius).frame(width: 140, height: 140)
+                    }
+                    HStack {
+                        Button("−") { review.resizeOrigin(review.radius - review.minimumRadius * 0.5) }
+                        Slider(value: Binding(get: { max(review.minimumRadius, review.radius) }, set: { review.resizeOrigin($0) }), in: review.minimumRadius...0.05)
+                        Button("+") { review.resizeOrigin(review.radius + review.minimumRadius * 0.5) }
+                    }.disabled(!review.atOriginFrame).buttonStyle(.bordered)
                 }
                 Button("공 이동 분석") { review.analyze() }
                     .buttonStyle(.borderedProminent).tint(.mint).foregroundStyle(.black)
@@ -178,6 +184,8 @@ struct ShotLabView: View {
 private struct ShotFrameView: View {
     @ObservedObject var review: ShotReviewModel
     let showTrail: Bool
+    @State private var dragOrigin: Ball?
+    @State private var resizeStart: Double?
     var body: some View {
         GeometryReader { geometry in
             ScrollView([.horizontal, .vertical]) {
@@ -195,14 +203,16 @@ private struct ShotFrameView: View {
                               width: imageSize.width * scale, height: imageSize.height * scale)
             return ZStack {
                 Color.black
-                if let image = review.image {
+                if review.playing {
+                    ReviewMovieView(player: review.player).frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
+                } else if let image = review.image {
                     Image(uiImage: image).resizable().frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
                 }
                 Canvas { context, _ in
                     if let seed = review.seed {
                         let center = CGPoint(x: rect.minX + seed.x * rect.width, y: rect.minY + seed.y * rect.height)
                         let radius = max(3, review.radius * rect.width)
-                        if abs(review.time - review.seedTime) <= 0.05 {
+                        if review.atOriginFrame {
                             context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)), with: .color(.orange), lineWidth: 2)
                         }
                     }
@@ -229,9 +239,66 @@ private struct ShotFrameView: View {
                         }
                     }
                 }.allowsHitTesting(false)
+                if review.atOriginFrame, !review.busy, let seed = review.seed {
+                    let center = CGPoint(x: rect.minX + seed.x * rect.width, y: rect.minY + seed.y * rect.height)
+                    let radius = max(3, review.radius * rect.width)
+                    Circle().fill(.orange.opacity(0.12)).frame(width: 44, height: 44)
+                        .contentShape(Circle()).position(center)
+                        .highPriorityGesture(DragGesture(minimumDistance: 0).onChanged { value in
+                            if dragOrigin == nil { dragOrigin = seed }
+                            if let start = dragOrigin {
+                                review.moveOrigin(x: start.x + value.translation.width / rect.width, y: start.y + value.translation.height / rect.height)
+                            }
+                        }.onEnded { _ in dragOrigin = nil })
+                    if !review.automaticOrigin {
+                        Image(systemName: "arrow.left.and.right.circle.fill").font(.title2).foregroundStyle(.orange)
+                            .frame(width: 40, height: 44).contentShape(Rectangle())
+                            .position(x: center.x + max(38, radius + 22), y: center.y)
+                            .highPriorityGesture(DragGesture(minimumDistance: 0).onChanged { value in
+                                if resizeStart == nil { resizeStart = review.radius }
+                                if let start = resizeStart { review.resizeOrigin(start + value.translation.width / rect.width) }
+                            }.onEnded { _ in resizeStart = nil })
+                    }
+                }
             }.contentShape(Rectangle())
                 .onTapGesture { point in if rect.contains(point), review.image != nil {
                     review.select(x: (point.x - rect.minX) / rect.width, y: (point.y - rect.minY) / rect.height)
                 } }
+    }
+}
+
+private final class ReviewPlayerSurface: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+private struct ReviewMovieView: UIViewRepresentable {
+    let player: AVPlayer
+    func makeUIView(context: Context) -> ReviewPlayerSurface {
+        let view = ReviewPlayerSurface(); view.playerLayer.player = player; view.playerLayer.videoGravity = .resizeAspect
+        return view
+    }
+    func updateUIView(_ view: ReviewPlayerSurface, context: Context) { view.playerLayer.player = player }
+}
+private struct OriginLoupe: View {
+    let image: UIImage, seed: Ball, radius: Double
+    var body: some View {
+        if let cg = image.cgImage {
+            let x = seed.x * Double(cg.width), y = seed.y * Double(cg.height)
+            let side = max(32, radius * Double(cg.width) * 8)
+            let crop = CGRect(x: x - side / 2, y: y - side / 2, width: side, height: side)
+                .intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height)).integral
+            if let cropped = cg.cropping(to: crop) {
+                GeometryReader { geometry in
+                    let scale = min(geometry.size.width / crop.width, geometry.size.height / crop.height)
+                    ZStack(alignment: .topLeading) {
+                        Image(uiImage: UIImage(cgImage: cropped)).resizable().interpolation(.none)
+                            .frame(width: crop.width * scale, height: crop.height * scale)
+                        Circle().stroke(.orange, lineWidth: 2)
+                            .frame(width: radius * Double(cg.width) * 2 * scale, height: radius * Double(cg.width) * 2 * scale)
+                            .position(x: (x - crop.minX) * scale, y: (y - crop.minY) * scale)
+                    }
+                }.background(.black).clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        }
     }
 }

@@ -76,6 +76,16 @@ for i in 1..<100 { _ = emptySeed.process(scene(nil), time: Double(i) / 30, frame
 check(emptySeed.stoppedReason == "seed_not_distinct", "A flat patch cannot initialize ball tracking")
 print("PASS: visible departure, evidence-only loss, occlusion, exposure change, time gaps, invalid seed")
 
+let irregular = ClipTimeline([0.0, 0.016, 0.050, 0.067, 0.100, 8.2, 9.1].map { CMTime(seconds: $0, preferredTimescale: 60000) })
+var cursor = 0.0
+for expected in irregular.times.dropFirst() {
+    let next = irregular.step(from: cursor, by: 1)!
+    check(CMTimeCompare(next, expected) == 0, "Frame stepping must advance by source PTS, including beyond the analysis window")
+    cursor = CMTimeGetSeconds(next)
+}
+check(CMTimeGetSeconds(irregular.step(from: 9.1, by: -1)!) == 8.2, "Reverse steps follow source frames")
+check(ClipTimeline([]).step(from: 0, by: 1) == nil, "Empty timelines have no invented frames")
+
 // A real encoded fixture validates the reader, rotation mapping, and source timestamps together.
 let fixture = FileManager.default.temporaryDirectory.appendingPathComponent("shot-fixture-\(UUID().uuidString).mov")
 defer { try? FileManager.default.removeItem(at: fixture) }
@@ -108,6 +118,13 @@ input.markAsFinished()
 let done = DispatchSemaphore(value: 0)
 writer.finishWriting { done.signal() }
 check(done.wait(timeout: .now() + 30) == .success && writer.status == .completed, "Fixture movie completion")
+let fixtureAsset = AVURLAsset(url: fixture)
+let sourceTimeline = try ClipTimeline.read(asset: fixtureAsset, track: fixtureAsset.tracks(withMediaType: .video)[0], cancellation: ShotCancellation())
+check(sourceTimeline.times.count == 60, "Compressed sample index must include every encoded source frame")
+for i in 0..<59 {
+    let next = sourceTimeline.step(from: Double(i) / 240, by: 1)!
+    check(abs(CMTimeGetSeconds(next) - Double(i + 1) / 240) < 0.00001, "Encoded frame cursor cannot repeat due to rounded thumbnail timestamps")
+}
 let geometry = ClipGeometry(rawSize: CGSize(width: sw, height: sh), transform: input.transform)
 let normalizedSeed = geometry.displayBall(origin, width: sw, height: sh)
 let report = try ShotClipAnalyzer.analyze(url: fixture, seedTime: 0, seed: normalizedSeed, cancellation: ShotCancellation()) { _ in }
@@ -123,3 +140,4 @@ let encoded = try JSONEncoder().encode(report)
 let decoded = try JSONDecoder().decode(ShotAnalysisReport.self, from: encoded)
 check(decoded.candidateCount == report.candidateCount, "Reports must be readable after export")
 print("PASS: encoded 240fps fixture, portrait transform, actual frame timestamps, loss, JSON round trip")
+print("PASS: irregular and full-clip source PTS stepping, encoded frame index, no thumbnail-feedback loop")
