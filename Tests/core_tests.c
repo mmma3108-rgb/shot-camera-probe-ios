@@ -60,6 +60,10 @@ int main(void){
     for(int i=1;i<100;i++)sb_process(t,image,i/30.0,i);
     CHECK(sb_state(t).phase==SB_SEED_FAILED,"blank origin yields an explicit setup failure");sb_destroy(t);
     CHECK(sb_create(-1,H,0,0,4,1)==NULL,"reject invalid dimensions");
+    t=sb_create(W,H,160,190,4,0);blank();sb_process(t,image,0,0);
+    CHECK(sb_state(t).phase==SB_SEED_FAILED,"manual selection is checked on the selected frame");
+    circle(160,190,4,230);sb_process(t,image,1,1);
+    CHECK(!sb_state(t).initialized,"a passing object cannot initialize a previously invalid manual seed");sb_destroy(t);
     // Manual seeds retain their coordinates in low contrast, including a dark shadow.
     for(int polarity=-1;polarity<=1;polarity+=2){
         t=sb_create(W,H,160,190,4,0);blank();circle(160,190,4,40+polarity*4);sb_process(t,image,0,0);

@@ -76,15 +76,17 @@ for i in 1..<100 { _ = emptySeed.process(scene(nil), time: Double(i) / 30, frame
 check(emptySeed.stoppedReason == "seed_not_distinct", "A flat patch cannot initialize ball tracking")
 print("PASS: visible departure, evidence-only loss, occlusion, exposure change, time gaps, invalid seed")
 
-let irregular = ClipTimeline([0.0, 0.016, 0.050, 0.067, 0.100, 8.2, 9.1].map { CMTime(seconds: $0, preferredTimescale: 60000) })
+let sourceTimes = [0.0, 0.016, 0.050, 0.067, 0.100, 8.2, 9.1].map { CMTime(seconds: $0, preferredTimescale: 60000) }
+let irregular = ClipTimeline(sourceTimes)
 var cursor = 0.0
-for expected in irregular.times.dropFirst() {
+for expected in sourceTimes.dropFirst() {
     let next = irregular.step(from: cursor, by: 1)!
     check(CMTimeCompare(next, expected) == 0, "Frame stepping must advance by source PTS, including beyond the analysis window")
     cursor = CMTimeGetSeconds(next)
 }
-let reverseTime = CMTimeGetSeconds(irregular.step(from: 9.1, by: -1)!)
-check(abs(reverseTime - 8.2) < 0.000001, "Reverse steps follow source frames; got \(reverseTime), source \(irregular.times.map(CMTimeGetSeconds))")
+check(CMTimeCompare(irregular.step(from: 9.1, by: -1)!, sourceTimes[5]) == 0, "Reverse steps must return the exact source timestamp, including its timebase rounding")
+let reordered = ClipTimeline([sourceTimes[3], sourceTimes[0], sourceTimes[3], sourceTimes[1]])
+check(reordered.times.count == 3 && CMTimeCompare(reordered.times[2], sourceTimes[3]) == 0, "Presentation index sorts decode order and removes duplicate PTS")
 check(ClipTimeline([]).step(from: 0, by: 1) == nil, "Empty timelines have no invented frames")
 
 // A real encoded fixture validates the reader, rotation mapping, and source timestamps together.
