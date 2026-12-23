@@ -62,23 +62,25 @@
 
 샷 영상 버전 설치 파일은 [v0.3.0 릴리스](https://github.com/mmma3108-rgb/shot-camera-probe-ios/releases/tag/v0.3.0)에서 받을 수 있습니다. 첨부된 `ShotCameraProbe-unsigned.ipa`를 사용합니다.
 
-GitHub Actions의 표준 `macos-15` 환경에서 먼저 순수 Swift 검출·시각 테스트를 실행하고, 실제 iPhone용 arm64 앱을 빌드합니다. 워크플로는 Apple 로그인·인증서 없이 빌드하며 결과물은 **서명되지 않은 IPA**입니다. IPA를 아이폰에 복사하는 것만으로 설치되지는 않습니다.
+GitHub Actions의 표준 Mac 환경에서 먼저 C 코어의 메모리 검사와 Swift 검출·시간·영상 테스트를 실행하고, 실제 iPhone용 arm64 앱을 빌드합니다. 기본 실행기는 `macos-15`이며 수동 실행에서 다른 표준 Mac 실행기도 선택할 수 있습니다. 워크플로는 Apple 로그인·인증서 없이 빌드하며 결과물은 **서명되지 않은 IPA**입니다. IPA를 아이폰에 복사하는 것만으로 설치되지는 않습니다.
 
 GitHub → 이 저장소 → Actions → `iPhone camera probe` → 성공한 실행 → `ShotCameraProbe-unsigned-IPA` 아티팩트를 받습니다. ZIP을 풀면 `ShotCameraProbe-unsigned.ipa`가 있습니다.
 
-공개 저장소의 표준 GitHub-hosted runner는 무료입니다. 비공개 저장소는 계정의 무료 할당량·예산을 먼저 확인해야 합니다. 이 워크플로는 한 번에 한 빌드만 실행하고 12분 후 중단하며 아티팩트는 7일 보관합니다. 유료 실행기를 요청하지 않습니다.
+공개 저장소의 표준 GitHub-hosted runner는 무료입니다. 비공개 저장소는 계정의 무료 할당량·예산을 먼저 확인해야 합니다. 이 워크플로는 동일 브랜치·실행기의 이전 빌드를 취소하고 각 빌드를 12분 후 중단하며 아티팩트는 7일 보관합니다. 유료 실행기를 요청하지 않습니다.
 
 ## Windows에서 설치
 
 1. [AltStore Classic Windows 공식 안내](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows)에 따라 AltServer, Apple 기기 드라이버·iTunes/iCloud 요구사항을 준비합니다. 기존 설치 구성이 있으면 먼저 호환성을 확인합니다.
 2. 아이폰을 USB로 연결하고 아이폰에서 이 컴퓨터를 신뢰합니다. Apple 계정 로그인과 인증은 사용자가 직접 진행합니다.
 3. AltServer로 AltStore Classic을 설치합니다. 필요한 개발자 신뢰·개발자 모드 단계는 아이폰에서 진행합니다.
-4. PC AltServer 아이콘을 Shift를 누른 채 클릭하고 `Sideload .ipa…` → 아이폰 → IPA 파일을 선택하면 USB로 직접 설치할 수 있습니다. 같은 Apple 계정으로 기존 앱 위에 설치합니다. 이 경로로 설치한 앱은 7일마다 같은 IPA를 다시 설치해 서명을 갱신합니다. 아이폰 AltStore Classic의 `My Apps`에서 `+`로 설치하는 경로도 사용할 수 있습니다.
+4. PC AltServer 아이콘을 Shift를 누른 채 **오른쪽 클릭**하고 `Sideload .ipa…` → 아이폰 → IPA 파일을 선택하면 USB로 직접 설치할 수 있습니다. 같은 Apple 계정으로 기존 앱 위에 설치합니다. 이 경로로 설치한 앱은 7일마다 같은 IPA를 다시 설치해 서명을 갱신합니다. 아이폰 AltStore Classic의 `My Apps`에서 `+`로 설치하는 경로도 사용할 수 있습니다.
 5. 무료 계정 앱은 7일마다 갱신해야 합니다. 만료 전 AltServer로 갱신합니다. 앱을 삭제하면 앱 전용 보고서도 삭제될 수 있으므로 필요한 결과는 공유해 보관합니다.
 
 AltStore **Classic**을 사용합니다. AltStore PAL/App Store/TestFlight 배포물은 아닙니다. 설치 성공 여부는 실제 iOS 버전과 Apple 계정 상태에서 검증해야 합니다.
 
 ## 검증 상태
+
+2026-12-23, 커밋 `7144b68`의 [0.3 Mac 빌드](https://github.com/mmma3108-rgb/shot-camera-probe-ios/actions/runs/51212192788)에서 C 코어의 AddressSanitizer·UndefinedBehaviorSanitizer 검사, 초기 공 자동 보정·긴 잔상과 클럽 동시 등장·경로 모호성·가림·끊김·노출 변화 검사, Swift 연결, 인코딩한 240fps 영상의 회전·첫 좌표·시간·JSON 검사와 iPhone용 arm64 Release 빌드가 통과했습니다. PC 영상 재생 검사도 같은 C 코어를 사용했습니다. 개발에 사용한 영상에서의 확인이며 독립된 시험 자료의 정확도나 실제 iPhone 17 Pro 타격 성능을 측정한 것은 아닙니다.
 
 2026-12-22, 커밋 `e7c2b00`의 [샷 영상 버전 Mac 빌드](https://github.com/mmma3108-rgb/shot-camera-probe-ios/actions/runs/51011864248)에서 정지·출발·가림·노출 변화·추적 끊김 검사, 인코딩한 240fps 가상 영상의 방향·시간·JSON 검사, iPhone용 arm64 Release 빌드가 통과했습니다. 새 버전의 실제 iPhone 17 Pro 촬영 처리율과 실제 공 검출 정확도는 아직 측정하지 않았습니다.
 
