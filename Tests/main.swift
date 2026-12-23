@@ -93,7 +93,8 @@ for i in 0..<60 {
     while !input.isReadyForMoreMediaData && writer.status == .writing { Thread.sleep(forTimeInterval: 0.002) }
     var buffer: CVPixelBuffer?
     check(CVPixelBufferCreate(kCFAllocatorDefault, sw, sh, kCVPixelFormatType_32BGRA, nil, &buffer) == kCVReturnSuccess, "Pixel buffer allocation")
-    let pixels = scene(i < 12 ? origin : i < 30 ? Ball(x: 160 + Double(i - 11) * 3, y: 190 - Double(i - 11) * 7, radius: 4) : nil)
+    // With the 90-degree metadata rotation, raw -X is display-up.
+    let pixels = scene(i < 12 ? origin : i < 30 ? Ball(x: 160 - Double(i - 11) * 7, y: 190 - Double(i - 11) * 3, radius: 4) : nil)
     CVPixelBufferLockBaseAddress(buffer!, [])
     let base = CVPixelBufferGetBaseAddress(buffer!)!.assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(buffer!)
     for y in 0..<sh { for x in 0..<sw {
@@ -113,6 +114,10 @@ let report = try ShotClipAnalyzer.analyze(url: fixture, seedTime: 0, seed: norma
 check(report.displayWidth == sh && report.displayHeight == sw, "Portrait metadata must orient the displayed frame")
 check(abs(report.decodedFPS - 240) < 0.2, "Encoded frame PTS must retain actual 240fps; got \(report.decodedFPS), \(report.observations.count) frames, \(report.observations.first!.time)...\(report.observations.last!.time)")
 check(report.departureFrame != nil && report.candidateCount >= 12, "Real encoded fixture must retain image evidence")
+let expectedFirst = geometry.displayBall(Ball(x: 153, y: 187, radius: 4), width: sw, height: sh)
+check(report.observations.contains { observation in
+    observation.frame == 12 && observation.ball.map { hypot($0.x - expectedFirst.x, $0.y - expectedFirst.y) < 0.02 } == true
+}, "Rotated fixture must preserve the first observed ball in display coordinates")
 check(report.observations.filter { $0.frame >= 31 }.allSatisfy { $0.ball == nil }, "Video loss must not generate invented points")
 let encoded = try JSONEncoder().encode(report)
 let decoded = try JSONDecoder().decode(ShotAnalysisReport.self, from: encoded)
