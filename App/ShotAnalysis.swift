@@ -2,8 +2,8 @@ import AVFoundation
 import Foundation
 
 struct ShotAnalysisReport: Codable {
-    var schemaVersion = 1
-    var algorithm = "brightness_change_candidates_v1"
+    var schemaVersion = 2
+    var algorithm = "native_streak_paths_v2"
     var sourceFile: String
     var seedTime: Double
     var manualOrigin: Ball
@@ -17,6 +17,9 @@ struct ShotAnalysisReport: Codable {
     var impactMeaning = "ball_departure_candidate; physical club contact is not classified"
     var pointMeaning = "image-supported bright-object candidates; not verified semantic golf-ball detections"
     var fieldAccuracy = "NOT_TESTED"
+    var resolvedOrigin: Ball?
+    var automaticOrigin: Bool?
+    var originObservedAt: Double?
     var observations: [ShotObservation]
     var candidateCount: Int { observations.filter { $0.ball != nil }.count }
     var departureTime: Double? { departureFrame.flatMap { index in observations.first { $0.frame == index }?.time } }
@@ -48,7 +51,7 @@ final class ShotCancellation {
 enum ShotClipAnalyzer {
     /// Decode source timestamps in a bounded eight-second window; no frame interpolation or ML claims.
     static func analyze(url: URL, seedTime: Double, seed: Ball, cancellation: ShotCancellation,
-                        progress: (Double) -> Void) throws -> ShotAnalysisReport {
+                        automaticOrigin: Bool = true, progress: (Double) -> Void) throws -> ShotAnalysisReport {
         let asset = AVURLAsset(url: url)
         guard let track = asset.tracks(withMediaType: .video).first else { throw ShotError.message("영상 트랙이 없습니다.") }
         let geometry = ClipGeometry(rawSize: track.naturalSize, transform: track.preferredTransform)
@@ -83,11 +86,13 @@ enum ShotClipAnalyzer {
                     if tracker == nil {
                         analysisWidth = image.width; analysisHeight = image.height
                         let rawSeed = geometry.rawBall(seed, width: image.width, height: image.height)
-                        guard rawSeed.radius >= 1, rawSeed.x >= rawSeed.radius * 2, rawSeed.y >= rawSeed.radius * 2,
-                              rawSeed.x < Double(image.width) - rawSeed.radius * 2, rawSeed.y < Double(image.height) - rawSeed.radius * 2 else {
+                        guard rawSeed.radius >= 1, rawSeed.x >= 1, rawSeed.y >= 1,
+                              rawSeed.x < Double(image.width) - 1, rawSeed.y < Double(image.height) - 1 else {
                             throw ShotError.message("공이 화면 가장자리와 너무 가깝거나 원 크기가 맞지 않습니다.")
                         }
-                        tracker = ShotTracker(width: image.width, height: image.height, seed: rawSeed)
+                        let inverse = geometry.transform.inverted()
+                        tracker = ShotTracker(width: image.width, height: image.height, seed: rawSeed,
+                            autoSeed: automaticOrigin, upX: -inverse.c, upY: -inverse.d)
                     }
                     guard image.width == analysisWidth && image.height == analysisHeight else { throw ShotError.message("영상 중간에 해상도가 변경되었습니다.") }
                     observations.append(tracker!.process(image.pixels, time: time, frame: index))
@@ -97,17 +102,35 @@ enum ShotClipAnalyzer {
         }
         if reader.status == .failed { throw reader.error ?? ShotError.message("영상 디코딩 실패") }
         guard let tracker, let firstTime, let lastTime, observations.count >= 2 else { throw ShotError.message("분석할 프레임이 부족합니다.") }
-        // Backfill only the two actual image detections held until a three-frame sequence was confirmed.
-        for observation in tracker.confirmedTrail where observation.frame < observations.count { observations[observation.frame] = observation }
+        // Publish only the selected image-supported path after competing histories have been compared.
+        for observation in tracker.confirmedTrail where observation.frame < observations.count {
+            var selected = observation
+            selected.candidateCount = observations[observation.frame].candidateCount
+            selected.bodyRejected = observations[observation.frame].bodyRejected
+            observations[observation.frame] = selected
+        }
         for i in observations.indices {
-            if let ball = observations[i].ball { observations[i].ball = geometry.displayBall(ball, width: analysisWidth, height: analysisHeight) }
+            if let ball = observations[i].ball {
+                observations[i].ball = geometry.displayBall(ball, width: analysisWidth, height: analysisHeight)
+                let factor = geometry.rawSize.width / Double(analysisWidth) / geometry.rect.width
+                observations[i].major = observations[i].major.map { $0 * factor }
+                observations[i].minor = observations[i].minor.map { $0 * factor }
+                if let angle = observations[i].angle {
+                    let x = cos(angle), y = sin(angle)
+                    observations[i].angle = atan2(geometry.transform.b * x + geometry.transform.d * y,
+                                                  geometry.transform.a * x + geometry.transform.c * y)
+                }
+            }
         }
         progress(1)
         return ShotAnalysisReport(sourceFile: url.lastPathComponent, seedTime: seedTime, manualOrigin: seed,
             displayWidth: Int(abs(geometry.rect.width)), displayHeight: Int(abs(geometry.rect.height)),
             analysisWidth: analysisWidth, analysisHeight: analysisHeight,
             decodedFPS: lastTime > firstTime ? Double(observations.count - 1) / (lastTime - firstTime) : 0,
-            departureFrame: tracker.departureFrame, stopReason: tracker.stoppedReason ?? "window_ended",
+            departureFrame: tracker.confirmedTrail.isEmpty ? nil : tracker.departureFrame, stopReason: tracker.finalReason,
+            resolvedOrigin: tracker.resolvedSeed.map { geometry.displayBall($0, width: analysisWidth, height: analysisHeight) },
+            automaticOrigin: automaticOrigin,
+            originObservedAt: tracker.originObservedAt,
             observations: observations)
     }
 

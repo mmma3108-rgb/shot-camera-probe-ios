@@ -11,6 +11,7 @@ final class ShotReviewModel: ObservableObject {
     @Published var seed: Ball?
     @Published var seedTime = 0.0
     @Published var radius = 0.006
+    @Published var automaticOrigin = true
     @Published var busy = false
     @Published var progress = 0.0
     @Published var message = "촬영하거나 저장된 샷 영상을 불러오세요."
@@ -33,7 +34,7 @@ final class ShotReviewModel: ObservableObject {
         cancellation.cancel(); imageCancellation.cancel(); sessionID = UUID(); seekID = UUID()
         url = nil; image = nil; report = nil; reportURL = nil; captureSummary = nil; seed = nil; time = 0; duration = 0; playing = false; busy = false
         message = "골퍼 뒤에서 공과 클럽이 보이도록 카메라를 고정하세요."
-        loadingFrame = false; zoom = 1
+        loadingFrame = false; zoom = 1; automaticOrigin = true; radius = 0.006
     }
     func load(_ url: URL) {
         clear(); self.url = url; busy = true; message = "영상 여는 중…"
@@ -49,7 +50,9 @@ final class ShotReviewModel: ObservableObject {
                 var actualTime = CMTime.zero
                 let cg = try generator.copyCGImage(at: .zero, actualTime: &actualTime)
                 let image = UIImage(cgImage: cg), fps = Double(track.nominalFrameRate), initialTime = CMTimeGetSeconds(actualTime)
-                let savedURL = url.deletingPathExtension().appendingPathExtension("analysis.json")
+                let newURL = url.deletingPathExtension().appendingPathExtension("analysis-v030.json")
+                let oldURL = url.deletingPathExtension().appendingPathExtension("analysis.json")
+                let savedURL = FileManager.default.fileExists(atPath: newURL.path) ? newURL : oldURL
                 let saved = (try? Data(contentsOf: savedURL)).flatMap { try? JSONDecoder().decode(ShotAnalysisReport.self, from: $0) }
                 let captureURL = url.deletingPathExtension().appendingPathExtension("capture.json")
                 let capture = (try? Data(contentsOf: captureURL)).flatMap { try? JSONDecoder().decode(ShotCaptureSummary.self, from: $0) }
@@ -60,9 +63,13 @@ final class ShotReviewModel: ObservableObject {
                     self.busy = false; self.message = "타격 전 공이 보이는 프레임으로 이동한 뒤 공의 중심을 한 번 터치하세요."
                     self.captureSummary = capture
                     if let saved, saved.sourceFile == url.lastPathComponent {
-                        self.report = saved; self.reportURL = savedURL; self.seed = saved.manualOrigin
-                        self.seedTime = saved.seedTime; self.radius = saved.manualOrigin.radius
-                        self.message = Self.resultText(saved)
+                        self.seed = saved.resolvedOrigin ?? saved.manualOrigin
+                        self.seedTime = saved.originObservedAt ?? saved.seedTime; self.radius = self.seed!.radius
+                        if saved.algorithm == "native_streak_paths_v2" {
+                            self.report = saved; self.reportURL = savedURL
+                            self.automaticOrigin = saved.automaticOrigin ?? true
+                            self.message = Self.resultText(saved)
+                        } else { self.message = "이전 버전의 공 위치를 불러왔습니다. ‘공 이동 분석’을 눌러 개선된 방식으로 다시 확인하세요." }
                     }
                     self.refreshClips()
                 }
@@ -105,7 +112,7 @@ final class ShotReviewModel: ObservableObject {
     func select(x: Double, y: Double) {
         guard !busy, !playing, !loadingFrame else { return }
         seed = Ball(x: x, y: y, radius: radius); seedTime = time; report = nil; reportURL = nil
-        message = "공을 지정했습니다. 원 크기를 공에 맞춘 뒤 ‘공 이동 분석’을 누르세요."
+        message = automaticOrigin ? "공을 지정했습니다. ‘공 이동 분석’을 누르면 중심과 크기를 자동으로 맞춥니다." : "공을 지정했습니다. 원 크기를 공에 맞춘 뒤 ‘공 이동 분석’을 누르세요."
     }
     func analyze() {
         guard let url, let seed, !busy, !loadingFrame else { return }
@@ -113,18 +120,22 @@ final class ShotReviewModel: ObservableObject {
         seekID = UUID(); imageCancellation.cancel(); cancellation.cancel(); cancellation = ShotCancellation()
         let token = cancellation, session = sessionID, start = seedTime
         let selected = Ball(x: seed.x, y: seed.y, radius: radius)
+        let automatic = automaticOrigin
         message = "선택한 프레임부터 최대 8초의 실제 영상 프레임을 분석합니다…"
         queue.async {
             do {
-                let report = try ShotClipAnalyzer.analyze(url: url, seedTime: start, seed: selected, cancellation: token) { progress in
+                let report = try ShotClipAnalyzer.analyze(url: url, seedTime: start, seed: selected, cancellation: token, automaticOrigin: automatic) { progress in
                     DispatchQueue.main.async { if self.sessionID == session { self.progress = progress } }
                 }
-                let destination = url.deletingPathExtension().appendingPathExtension("analysis.json")
+                let destination = url.deletingPathExtension().appendingPathExtension("analysis-v030.json")
                 let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try encoder.encode(report).write(to: destination, options: .atomic)
                 DispatchQueue.main.async {
                     guard self.sessionID == session else { return }
                     self.report = report; self.reportURL = destination; self.busy = false; self.progress = 1
+                    if let origin = report.resolvedOrigin {
+                        self.seed = origin; self.radius = origin.radius; self.seedTime = report.originObservedAt ?? start
+                    }
                     self.message = Self.resultText(report)
                     self.seek(report.departureTime ?? start)
                 }
@@ -147,6 +158,7 @@ final class ShotReviewModel: ObservableObject {
         default: reason = report.departureFrame == nil ? "공 출발을 확인하지 못했습니다." : "분석 구간 끝까지 확인했습니다."
         }
         let title = report.departureTime.map { String(format: "공 출발 후보 %.3f초 · 이동 후보 %d점", $0, report.candidateCount) } ?? "출발 후보 없음"
-        return title + "\n" + reason + "\n표시된 후보가 실제 공인지는 원본과 비교해 주세요."
+        let origin = report.resolvedOrigin == nil ? "초기 공을 확인하지 못했습니다." : report.automaticOrigin == true ? "초기 공 중심·크기 자동 보정 완료" : "지정한 공 크기로 분석했습니다."
+        return title + "\n" + origin + "\n" + reason + "\n표시된 후보가 실제 공인지는 원본과 비교해 주세요."
     }
 }

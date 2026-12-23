@@ -16,6 +16,8 @@ assert len(definitions) == len(set(definitions)), 'duplicate project object IDs'
 assert set(re.findall(r'A[0-9A-F]{23}', project)) <= set(definitions), 'undefined project object ID'
 for source in (root / 'App').glob('*.swift'):
     assert source.name in project, f'untracked Swift source: {source.name}'
+assert 'ShotCore.c' in project and 'ShotCore.h' in project
+assert project.count('SWIFT_OBJC_BRIDGING_HEADER = App/ShotCore.h;') == 2
 for path in root.rglob('*'):
     if path.is_file() and path.suffix.lower() in {'.p12', '.mobileprovision', '.key', '.mp4', '.mov'}:
         raise AssertionError(f'Unexpected private credential or video: {path}')

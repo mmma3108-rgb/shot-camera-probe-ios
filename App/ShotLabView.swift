@@ -81,7 +81,7 @@ struct ShotLabView: View {
     private var controls: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("SHOT · 타격 장면과 공 이동").font(.title3.bold())
+                Text("SHOT · 공 이동 분석 0.3").font(.title3.bold())
                 if review.url == nil { captureControls } else { reviewControls }
                 Text(review.url == nil ? camera.recordingMessage : review.message).font(.footnote).foregroundStyle(.mint)
                 if review.busy { ProgressView(value: review.progress) }
@@ -150,8 +150,12 @@ struct ShotLabView: View {
                 Button("+1 프레임") { review.playing = false; review.step(1) }
             }.buttonStyle(.bordered).font(.caption)
             if review.seed != nil {
-                Text("출발 전 공 지정: \(review.seedTime, specifier: "%.3f")초 · 주황 원을 공 테두리에 맞춰 주세요.").font(.caption)
-                Slider(value: $review.radius, in: 0.0015...0.025)
+                Text("출발 전 공 지정: \(review.seedTime, specifier: "%.3f")초").font(.caption)
+                Toggle("공 중심·크기 자동 맞춤", isOn: $review.automaticOrigin).font(.footnote)
+                if !review.automaticOrigin {
+                    Text("주황 원을 공 테두리에 맞춰 주세요.").font(.caption)
+                    Slider(value: $review.radius, in: 0.0015...0.025)
+                }
                 Button("공 이동 분석") { review.analyze() }
                     .buttonStyle(.borderedProminent).tint(.mint).foregroundStyle(.black)
                     .disabled(review.loadingFrame)
@@ -212,6 +216,15 @@ private struct ShotFrameView: View {
                                 context.stroke(path, with: .color(.mint), lineWidth: 2)
                             }
                             context.fill(Path(ellipseIn: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)), with: .color(.mint))
+                            if abs(observation.time - review.time) < 0.5 / max(1, review.nominalFPS),
+                               let major = observation.major, let minor = observation.minor, let angle = observation.angle {
+                                let half = max(0, major - minor) * rect.width * 0.5
+                                var streak = Path()
+                                streak.move(to: CGPoint(x: point.x - cos(angle) * half, y: point.y - sin(angle) * half))
+                                streak.addLine(to: CGPoint(x: point.x + cos(angle) * half, y: point.y + sin(angle) * half))
+                                context.stroke(streak, with: .color(.mint.opacity(0.35)),
+                                    style: StrokeStyle(lineWidth: max(2, minor * rect.width), lineCap: .round))
+                            }
                             previous = (point, observation.frame)
                         }
                     }

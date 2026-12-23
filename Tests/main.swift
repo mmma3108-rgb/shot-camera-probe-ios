@@ -52,8 +52,10 @@ for i in 12..<30 {
 }
 check(shot.departureFrame == 12 && shot.confirmedTrail.count == 18, "A consecutive visible flight must retain actual detections")
 let lost = shot.process(scene(nil), time: 30.0 / 240, frame: 30)
-check(lost.ball == nil && shot.stoppedReason == "ball_candidate_lost", "Missing image evidence must stop the trace")
-let afterLoss = shot.process(scene(Ball(x: 230, y: 50, radius: 4)), time: 31.0 / 240, frame: 31)
+check(lost.ball == nil, "Missing image evidence must not create an observed point")
+for i in 31..<90 { _ = shot.process(scene(nil), time: Double(i) / 240, frame: i) }
+check(shot.stoppedReason == "ball_candidate_lost", "A sustained loss must terminate tracking")
+let afterLoss = shot.process(scene(Ball(x: 230, y: 50, radius: 4)), time: 90.0 / 240, frame: 90)
 check(afterLoss.ball == nil && shot.confirmedTrail.count == 18, "A lost ball cannot be silently reacquired or extrapolated")
 
 var occlusion = ShotTracker(width: sw, height: sh, seed: origin)
@@ -70,6 +72,7 @@ _ = timeGap.process(scene(origin), time: 0, frame: 0)
 check(timeGap.process(scene(nil), time: 1, frame: 1).ball == nil && timeGap.stoppedReason == "source_time_gap", "Large source gaps must not be bridged")
 var emptySeed = ShotTracker(width: sw, height: sh, seed: origin)
 _ = emptySeed.process(scene(nil), time: 0, frame: 0)
+for i in 1..<100 { _ = emptySeed.process(scene(nil), time: Double(i) / 30, frame: i) }
 check(emptySeed.stoppedReason == "seed_not_distinct", "A flat patch cannot initialize ball tracking")
 print("PASS: visible departure, evidence-only loss, occlusion, exposure change, time gaps, invalid seed")
 
