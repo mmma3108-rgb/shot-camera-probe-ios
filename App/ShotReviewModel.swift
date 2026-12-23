@@ -212,7 +212,7 @@ final class ShotReviewModel: ObservableObject {
         case "search_after_forecast": predictionStatus = "예측 표시는 멈추고 공 재탐색을 이어갔습니다."
         default: predictionStatus = "제한된 범위에서 예측·가림 연결을 적용했습니다."
         }
-        let forecast = report.predictionEnabled == true ? String(format: "\n주황 점선: 예측 %d점 · 가림 연결 %d점\n재추적 후보 %d점 · 최종 관측 뒤 예측 %.2f초\n", report.estimatedCount - report.reconstructedCount, report.reconstructedCount, report.reacquiredCount, report.forecastTailSeconds) + predictionStatus + " 낙하지점 예측은 아닙니다." : ""
+        let forecast = report.predictionEnabled == true ? String(format: "\n점선: 예측 %d점 · 가림 연결 %d점\n재추적 후보 %d점 · 최종 관측 뒤 예측 %.2f초\n", report.estimatedCount - report.reconstructedCount, report.reconstructedCount, report.reacquiredCount, report.forecastTailSeconds) + predictionStatus + " 낙하지점 예측은 아닙니다." : ""
         return title + "\n" + origin + "\n" + reason + forecast + "\n표시된 후보가 실제 공인지는 원본과 비교해 주세요."
     }
 }

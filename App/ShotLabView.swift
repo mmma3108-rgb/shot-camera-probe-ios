@@ -21,18 +21,38 @@ struct ShotLabView: View {
     @StateObject private var review = ShotReviewModel()
     @State private var selectedVideo: PhotosPickerItem?
     @State private var filePicker = false
-    @State private var showTrail = true
+    @AppStorage("shot.trail.visible") private var showTrail = true
+    @AppStorage("shot.trail.markers") private var showMarkers = false
+    @AppStorage("shot.trail.width") private var trailWidth = 2.0
+    @AppStorage("shot.trail.opacity") private var trailOpacity = 1.0
+    @AppStorage("shot.trail.r") private var trailR = 0.38
+    @AppStorage("shot.trail.g") private var trailG = 0.85
+    @AppStorage("shot.trail.b") private var trailB = 0.76
+    @AppStorage("shot.forecast.r") private var forecastR = 1.0
+    @AppStorage("shot.forecast.g") private var forecastG = 0.58
+    @AppStorage("shot.forecast.b") private var forecastB = 0.1
+    @State private var showAppearance = false
+    private var trailColor: Color { Color(red: trailR, green: trailG, blue: trailB) }
+    private var forecastColor: Color { Color(red: forecastR, green: forecastG, blue: forecastB) }
     private var blocked: Bool { camera.recording || camera.finishingRecording || review.busy }
 
     var body: some View {
         GeometryReader { geometry in
             if geometry.size.width > geometry.size.height {
-                HStack(spacing: 12) { scene; controls.frame(width: min(350, geometry.size.width * 0.4)) }.padding(10)
+                HStack(spacing: 12) {
+                    VStack(spacing: 6) { scene; if review.url != nil { transportDock } }
+                    controls.frame(width: min(350, geometry.size.width * 0.4))
+                }.padding(10)
             } else {
-                VStack(spacing: 8) { scene.frame(height: geometry.size.height * 0.44); controls }.padding(10)
+                VStack(spacing: 6) {
+                    scene.frame(height: geometry.size.height * (review.url == nil ? 0.44 : 0.40))
+                    if review.url != nil { transportDock }
+                    controls
+                }.padding(10)
             }
         }
         .onAppear { camera.setReviewMode(review.url != nil); review.refreshClips() }
+        .sheet(isPresented: $showAppearance) { appearanceSheet }
         .onDisappear { review.playing = false; if !camera.recording { camera.setReviewMode(false) } }
         .onChange(of: camera.shotVideoURL) { _, value in if let value { open(value) } }
         .onChange(of: selectedVideo) { _, item in
@@ -57,7 +77,8 @@ struct ShotLabView: View {
     }
     @ViewBuilder private var scene: some View {
         if review.url != nil {
-            ShotFrameView(review: review, showTrail: showTrail)
+            ShotFrameView(review: review, showTrail: showTrail, showMarkers: showMarkers,
+                          trailColor: trailColor, forecastColor: forecastColor, lineWidth: trailWidth, opacity: trailOpacity)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
         } else {
             CameraPreview(session: camera.session, rotation: camera.rotationDegrees, frame: ProbeFrame())
@@ -77,7 +98,7 @@ struct ShotLabView: View {
     private var controls: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("SHOT Preview · 공 이동 분석 0.6").font(.title3.bold())
+                Text("SHOT Preview · 공 이동 분석 0.6.1").font(.title3.bold())
                 if review.url == nil { captureControls } else { reviewControls }
                 Text(review.url == nil ? camera.recordingMessage : review.message).font(.footnote).foregroundStyle(.mint)
                 if review.busy { ProgressView(value: review.progress) }
@@ -102,10 +123,81 @@ struct ShotLabView: View {
                 ForEach(review.clips.prefix(6), id: \.self) { url in
                     Button(url.lastPathComponent) { open(url) }.font(.caption).lineLimit(1).disabled(blocked)
                 }
-                Text("카메라를 고정하고 한 영상에 한 번 스윙하세요.\n민트색 점·선은 영상에서 찾은 이동 후보입니다. 공을 놓치면 표시가 끝납니다.\n파일 앱 → 나의 iPhone → SHOT Preview → ShotClips에 원본과 분석을 보관합니다.")
+                Text("카메라를 고정하고 한 영상에 한 번 스윙하세요.\n실선은 영상 후보, 점선은 예측·가림 연결입니다.\n파일 앱 → 나의 iPhone → SHOT Preview → ShotClips에 원본과 분석을 보관합니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+    private var transportDock: some View {
+        VStack(spacing: 2) {
+            HStack {
+                Text("\(review.time, specifier: "%.3f") / \(review.duration, specifier: "%.2f")초")
+                    .font(.system(.caption, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 4)
+                if review.seed != nil {
+                    Button("공 위치") { review.playing = false; review.seek(review.seedTime) }
+                        .disabled(review.loadingFrame)
+                }
+                Button { showAppearance = true } label: { Label("모양", systemImage: "slider.horizontal.3") }
+            }.font(.caption).buttonStyle(.borderless).frame(minHeight: 30)
+            Slider(value: Binding(get: { review.time }, set: { review.playing = false; review.seek($0) }),
+                   in: 0...max(0.001, review.duration)).accessibilityLabel("영상 시간")
+            HStack(spacing: 6) {
+                Button { review.playing = false; review.step(-1) } label: { Label("−1 프레임", systemImage: "backward.frame") }
+                    .frame(maxWidth: .infinity)
+                Button { review.playing.toggle() } label: { Label(review.playing ? "정지" : "¼ 재생", systemImage: review.playing ? "pause.fill" : "play.fill") }
+                    .frame(maxWidth: .infinity)
+                Button { review.playing = false; review.step(1) } label: { Label("+1 프레임", systemImage: "forward.frame") }
+                    .frame(maxWidth: .infinity)
+            }.buttonStyle(.bordered).font(.caption).controlSize(.large).disabled(review.loadingFrame)
+            HStack(spacing: 6) {
+                Button { review.zoom = max(1, review.zoom - 0.25) } label: { Image(systemName: "minus.magnifyingglass") }
+                    .accessibilityLabel("화면 축소")
+                Slider(value: $review.zoom, in: 1...6).accessibilityLabel("화면 확대")
+                Button { review.zoom = min(6, review.zoom + 0.25) } label: { Image(systemName: "plus.magnifyingglass") }
+                    .accessibilityLabel("화면 확대")
+                Button { review.zoom = 1 } label: { Text("\(review.zoom, specifier: "%.1f")×").monospacedDigit() }
+                    .accessibilityLabel("화면 확대 초기화")
+            }.buttonStyle(.borderless).font(.caption).frame(minHeight: 30)
+        }.padding(.horizontal, 8).padding(.vertical, 4)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12)).disabled(review.busy)
+    }
+    private func setColor(_ color: Color, forecast: Bool) {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) else { return }
+        if forecast { forecastR = Double(r); forecastG = Double(g); forecastB = Double(b) }
+        else { trailR = Double(r); trailG = Double(g); trailB = Double(b) }
+    }
+    private var appearanceSheet: some View {
+        NavigationStack {
+            Form {
+                Section("궤적 표시") {
+                    Toggle("궤적 표시", isOn: $showTrail)
+                    Toggle("관측점 원형 마크", isOn: $showMarkers)
+                    Text("원형 마크를 끄면 궤적 선만 표시합니다.").font(.caption).foregroundStyle(.secondary)
+                    ColorPicker("관측선 색상", selection: Binding(get: { trailColor }, set: { setColor($0, forecast: false) }), supportsOpacity: false)
+                    ColorPicker("예측 점선 색상", selection: Binding(get: { forecastColor }, set: { setColor($0, forecast: true) }), supportsOpacity: false)
+                    VStack(alignment: .leading) {
+                        Text("선 굵기 \(trailWidth, specifier: "%.1f")")
+                        Slider(value: $trailWidth, in: 1...10, step: 0.5).accessibilityLabel("궤적 선 굵기")
+                    }
+                    VStack(alignment: .leading) {
+                        Text("불투명도 \(Int(trailOpacity * 100))% · 낮출수록 투명")
+                        Slider(value: $trailOpacity, in: 0.1...1, step: 0.05).accessibilityLabel("궤적 불투명도")
+                    }
+                }
+                Section {
+                    Button("기본 모양으로 복원") {
+                        showTrail = true; showMarkers = false; trailWidth = 2; trailOpacity = 1
+                        trailR = 0.38; trailG = 0.85; trailB = 0.76
+                        forecastR = 1; forecastG = 0.58; forecastB = 0.1
+                    }
+                    Text("변경은 화면에 즉시 적용되고 다음 실행에도 유지됩니다. 분석을 다시 할 필요는 없습니다.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }.navigationTitle("궤적 모양").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { showAppearance = false } } }
+        }.presentationDetents([.medium, .large])
     }
     private var captureControls: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -134,17 +226,6 @@ struct ShotLabView: View {
     }
     private var reviewControls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(review.time, specifier: "%.3f") / \(review.duration, specifier: "%.2f")초 · 영상 \(review.nominalFPS, specifier: "%.1f")fps")
-                .font(.system(.caption, design: .monospaced))
-            if review.duration > 0 {
-                Slider(value: Binding(get: { review.time }, set: { review.playing = false; review.seek($0) }),
-                       in: 0...max(0.001, review.duration))
-            }
-            HStack {
-                Button("−1 프레임") { review.playing = false; review.step(-1) }
-                Button(review.playing ? "정지" : "느리게 보기 · ¼배속") { review.playing.toggle() }.disabled(review.loadingFrame)
-                Button("+1 프레임") { review.playing = false; review.step(1) }
-            }.buttonStyle(.bordered).font(.caption)
             if review.seed != nil {
                 Text("출발 전 공 지정: \(review.seedTime, specifier: "%.3f")초").font(.caption)
                 Button("지정한 공 위치로 이동") { review.playing = false; review.seek(review.seedTime) }.font(.caption)
@@ -166,19 +247,17 @@ struct ShotLabView: View {
                     review.enablePrediction = $0; review.report = nil; review.reportURL = nil
                     review.message = "설정을 바꿨습니다. ‘공 이동 분석’을 눌러 다시 확인하세요."
                 })).font(.footnote)
-                Text("민트: 관측 후보 · 주황 점선: 예측·가림 연결\n예측은 최대 1.2초이며 불확실해지면 먼저 멈춥니다.").font(.caption).foregroundStyle(.secondary)
+                Text("실선: 관측 후보 · 점선: 예측·가림 연결\n예측은 최대 1.2초이며 불확실해지면 먼저 멈춥니다.").font(.caption).foregroundStyle(.secondary)
                 Button("공 이동 분석") { review.analyze() }
                     .buttonStyle(.borderedProminent).tint(.mint).foregroundStyle(.black)
                     .disabled(review.loadingFrame)
             } else { Text("타격 전 공의 중심을 화면에서 한 번 터치하세요.").font(.footnote).bold() }
-            Text("화면 확대 \(review.zoom, specifier: "%.1f")배 · 확대한 화면은 밀어서 이동").font(.caption)
-            Slider(value: $review.zoom, in: 1...6)
+            Text("영상 아래에서 프레임·확대·모양을 조절하세요. 확대한 영상은 밀어서 이동합니다.").font(.caption).foregroundStyle(.secondary)
             if let report = review.report {
                 Text("분석 영상 실측 \(report.decodedFPS, specifier: "%.1f")fps · \(report.analysisWidth)×\(report.analysisHeight)").font(.caption)
                 if let departure = report.departureTime {
                     Button("공 출발 후보로 이동") { review.playing = false; review.seek(departure) }.buttonStyle(.bordered)
                 }
-                Toggle("이동 후보 표시", isOn: $showTrail).font(.caption)
                 Text("클럽 접촉 확정·속도·발사각은 아직 측정하지 않습니다.").font(.caption).foregroundStyle(.secondary)
             }
         }.disabled(review.busy)
@@ -189,6 +268,9 @@ struct ShotLabView: View {
 private struct ShotFrameView: View {
     @ObservedObject var review: ShotReviewModel
     let showTrail: Bool
+    let showMarkers: Bool
+    let trailColor: Color, forecastColor: Color
+    let lineWidth: Double, opacity: Double
     @State private var dragOrigin: Ball?
     @State private var resizeStart: Double?
     var body: some View {
@@ -225,30 +307,40 @@ private struct ShotFrameView: View {
                     if showTrail, let observations = review.report?.observations {
                         var previous: (point: CGPoint, frame: Int, estimated: Bool)?
                         var forecastPath = Path(), forecastOpen = false
+                        var observedPath = Path(), observedOpen = false, markerPath = Path()
                         for observation in observations where observation.time <= review.time + 0.0001 {
-                            guard let ball = observation.ball ?? observation.estimatedBall else { previous = nil; forecastOpen = false; continue }
+                            guard let ball = observation.ball ?? observation.estimatedBall else { previous = nil; forecastOpen = false; observedOpen = false; continue }
                             let estimated = observation.ball == nil
                             let point = CGPoint(x: rect.minX + ball.x * rect.width, y: rect.minY + ball.y * rect.height)
                             if let prior = previous, prior.frame + 1 == observation.frame, observation.connectFromPrevious != false {
-                                var path = Path(); path.move(to: prior.point); path.addLine(to: point)
                                 if estimated || prior.estimated {
+                                    observedOpen = false
                                     if !forecastOpen { forecastPath.move(to: prior.point) }
                                     forecastPath.addLine(to: point); forecastOpen = true
-                                } else { forecastOpen = false; context.stroke(path, with: .color(.mint), lineWidth: 2) }
-                            } else { forecastOpen = false }
-                            if !estimated { context.fill(Path(ellipseIn: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)), with: .color(.mint)) }
-                            if !estimated, abs(observation.time - review.time) < 0.5 / max(1, review.nominalFPS),
+                                } else {
+                                    forecastOpen = false
+                                    if !observedOpen { observedPath.move(to: prior.point) }
+                                    observedPath.addLine(to: point); observedOpen = true
+                                }
+                            } else { forecastOpen = false; observedOpen = false }
+                            if !estimated, showMarkers {
+                                let radius = max(3, lineWidth * 1.5)
+                                markerPath.addEllipse(in: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+                            }
+                            if showMarkers, !estimated, abs(observation.time - review.time) < 0.5 / max(1, review.nominalFPS),
                                let major = observation.major, let minor = observation.minor, let angle = observation.angle {
                                 let half = max(0, major - minor) * rect.width * 0.5
                                 var streak = Path()
                                 streak.move(to: CGPoint(x: point.x - cos(angle) * half, y: point.y - sin(angle) * half))
                                 streak.addLine(to: CGPoint(x: point.x + cos(angle) * half, y: point.y + sin(angle) * half))
-                                context.stroke(streak, with: .color(.mint.opacity(0.35)),
+                                context.stroke(streak, with: .color(trailColor.opacity(opacity * 0.35)),
                                     style: StrokeStyle(lineWidth: max(2, minor * rect.width), lineCap: .round))
                             }
                             previous = (point, observation.frame, estimated)
                         }
-                        context.stroke(forecastPath, with: .color(.orange), style: StrokeStyle(lineWidth: 2, dash: [4, 4]))
+                        context.stroke(observedPath, with: .color(trailColor.opacity(opacity)), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+                        context.stroke(forecastPath, with: .color(forecastColor.opacity(opacity)), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round, dash: [max(4, lineWidth * 2), max(4, lineWidth * 2)]))
+                        if showMarkers { context.fill(markerPath, with: .color(trailColor.opacity(opacity))) }
                     }
                 }.allowsHitTesting(false)
                 if review.atOriginFrame, !review.busy, !review.loadingFrame, let seed = review.seed {
