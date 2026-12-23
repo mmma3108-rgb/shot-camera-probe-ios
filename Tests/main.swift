@@ -83,7 +83,8 @@ for expected in irregular.times.dropFirst() {
     check(CMTimeCompare(next, expected) == 0, "Frame stepping must advance by source PTS, including beyond the analysis window")
     cursor = CMTimeGetSeconds(next)
 }
-check(abs(CMTimeGetSeconds(irregular.step(from: 9.1, by: -1)!) - 8.2) < 0.000001, "Reverse steps follow source frames")
+let reverseTime = CMTimeGetSeconds(irregular.step(from: 9.1, by: -1)!)
+check(abs(reverseTime - 8.2) < 0.000001, "Reverse steps follow source frames; got \(reverseTime), source \(irregular.times.map(CMTimeGetSeconds))")
 check(ClipTimeline([]).step(from: 0, by: 1) == nil, "Empty timelines have no invented frames")
 
 // A real encoded fixture validates the reader, rotation mapping, and source timestamps together.

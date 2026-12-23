@@ -217,7 +217,8 @@ static int extract(SBTracker *t,const uint8_t *g,double previous_offset,double r
             Beam beam=t->beams[k];SBPoint last=t->nodes[beam.node].point;double ex=last.x,ey=last.y,scale=hi(r*8,t->diagonal*0.35);
             if(beam.count>=2){SBPoint prev=t->nodes[beam.previous].point;double vx=last.x-prev.x,vy=last.y-prev.y;
                 double factor=(t->previous_time-last.time)/hi(0.001,last.time-prev.time);
-                ex+=vx*factor*0.75;ey+=vy*factor*0.75;scale=hi(r*8,hypot(vx,vy)*factor*0.8);
+                ex+=vx*factor*0.75;ey+=vy*factor*0.75;
+                scale=hi(beam.count>=3?hi(2,last.minor*0.5+last.major*0.03)*2:r*8,hypot(vx,vy)*factor*0.8);
             }
             proximity=lo(proximity,hypot(cx-ex,cy-ey)/hi(8,scale));
         }
@@ -277,7 +278,8 @@ static int continuous_motion(Motion m,SBPoint last,SBPoint p,double *cost){
 static int same_path(const SBTracker *t,Beam a,Beam b){
     int an=a.node,bn=b.node,overlap=0;
     while(an>=0&&bn>=0){SBPoint x=t->nodes[an].point,y=t->nodes[bn].point;
-        if(x.frame==y.frame){if(hypot(x.x-y.x,x.y-y.y)>hi(1.25,lo(x.minor,y.minor)*0.9))return 0;overlap++;an=t->nodes[an].previous;bn=t->nodes[bn].previous;}
+        // Adjacent fragments inside the same recent footprint are not distinct objects.
+        if(x.frame==y.frame){if(hypot(x.x-y.x,x.y-y.y)>hi(1.5,hi(x.minor,y.minor)*1.2))return 0;overlap++;an=t->nodes[an].previous;bn=t->nodes[bn].previous;}
         else if(x.frame>y.frame)an=t->nodes[an].previous;else bn=t->nodes[bn].previous;
     }
     return overlap>0;
@@ -313,7 +315,8 @@ int sb_process(SBTracker *t,const uint8_t *g,double time,int frame){
                 t->state.phase=SB_WAITING;return SB_WAITING;
             }
         }
-        if(time-t->initial_time>3)return stop(t,SB_SEED_FAILED);
+        // A manual circle belongs to this exact frame. Do not initialize it later on a passing shoe/club.
+        if(!t->auto_seed||time-t->initial_time>3)return stop(t,SB_SEED_FAILED);
         t->state.phase=SB_SETUP;return SB_SETUP;
     }
     // Robust uniform-exposure compensation. UI/status changes do not dominate the sampled median.
