@@ -90,6 +90,8 @@ AltStore **Classic**을 사용합니다. AltStore PAL/App Store/TestFlight 배�
 
 ## 검증 상태
 
+2026-12-23, 커밋 `94ac7f0`의 [0.4 Mac 빌드](https://github.com/mmma3108-rgb/shot-camera-probe-ios/actions/runs/51222659792)에서 C 코어의 AddressSanitizer·UndefinedBehaviorSanitizer 검사, 작은 공이 사라진 뒤 옆의 점으로 갈아타는 회귀 검사, 비스듬한 곡선 출발, 약한 대비의 수동 원, 모호한 경로의 공통 앞부분 보존, Swift 연결, 인코딩한 240fps 회전 영상, 압축 버퍼 내부 모든 프레임의 PTS 색인·불규칙 시각의 정방향/역방향 이동·JSON 검사와 iPhone용 arm64 Release 빌드가 통과했습니다. PC 영상 재생 검사는 같은 C 코어를 사용했습니다. 실제 iPhone의 연속 재생·원 드래그 조작·현장 성능은 기기에서 추가 확인해야 하며 개발 영상의 확인 지점 결과를 범용 정확도로 해석하지 않습니다.
+
 2026-12-23, 커밋 `7144b68`의 [0.3 Mac 빌드](https://github.com/mmma3108-rgb/shot-camera-probe-ios/actions/runs/51212192788)에서 C 코어의 AddressSanitizer·UndefinedBehaviorSanitizer 검사, 초기 공 자동 보정·긴 잔상과 클럽 동시 등장·경로 모호성·가림·끊김·노출 변화 검사, Swift 연결, 인코딩한 240fps 영상의 회전·첫 좌표·시간·JSON 검사와 iPhone용 arm64 Release 빌드가 통과했습니다. PC 영상 재생 검사도 같은 C 코어를 사용했습니다. 개발에 사용한 영상에서의 확인이며 독립된 시험 자료의 정확도나 실제 iPhone 17 Pro 타격 성능을 측정한 것은 아닙니다.
 
 2026-12-22, 커밋 `e7c2b00`의 [샷 영상 버전 Mac 빌드](https://github.com/mmma3108-rgb/shot-camera-probe-ios/actions/runs/51011864248)에서 정지·출발·가림·노출 변화·추적 끊김 검사, 인코딩한 240fps 가상 영상의 방향·시간·JSON 검사, iPhone용 arm64 Release 빌드가 통과했습니다. 새 버전의 실제 iPhone 17 Pro 촬영 처리율과 실제 공 검출 정확도는 아직 측정하지 않았습니다.
@@ -101,5 +103,6 @@ AltStore **Classic**을 사용합니다. AltStore PAL/App Store/TestFlight 배�
 - [Apple: capture formats](https://developer.apple.com/documentation/avfoundation/capture-device-formats)
 - [Apple: AVCaptureVideoDataOutput](https://developer.apple.com/documentation/avfoundation/avcapturevideodataoutput)
 - [Apple: frame drops](https://developer.apple.com/library/archive/technotes/tn2445/_index.html)
+- [Apple: timing for each sample in a buffer](https://developer.apple.com/documentation/coremedia/cmsamplebuffergetsampletiminginfo(_:at:timinginfoout:))
 - [GitHub: runner billing](https://docs.github.com/en/actions/concepts/billing-and-usage)
 - [AltStore: getting started / 7-day expiry](https://faq.altstore.io/altstore-classic/your-altstore)
