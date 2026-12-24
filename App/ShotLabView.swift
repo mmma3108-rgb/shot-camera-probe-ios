@@ -282,6 +282,53 @@ private struct ShotFrameView: View {
                 .overlay(alignment: .topTrailing) { if review.loadingFrame { ProgressView().padding(10).background(.black.opacity(0.6)) } }
         }
     }
+    private func drawTrail(context: inout GraphicsContext, rect: CGRect) {
+    if let seed = review.seed {
+        let center = CGPoint(x: rect.minX + seed.x * rect.width, y: rect.minY + seed.y * rect.height)
+        let radius = max(3, review.radius * rect.width)
+        if review.atOriginFrame {
+            context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)), with: .color(.orange), lineWidth: 2)
+        }
+    }
+    if showTrail, let observations = review.report?.observations {
+        var previous: (point: CGPoint, frame: Int, estimated: Bool)?
+        var forecastPath = Path(), forecastOpen = false
+        var observedPath = Path(), observedOpen = false, markerPath = Path()
+        for observation in observations where observation.time <= review.time + 0.0001 {
+            guard let ball = observation.ball ?? observation.estimatedBall else { previous = nil; forecastOpen = false; observedOpen = false; continue }
+            let estimated = observation.ball == nil
+            let point = CGPoint(x: rect.minX + ball.x * rect.width, y: rect.minY + ball.y * rect.height)
+            if let prior = previous, prior.frame + 1 == observation.frame, observation.connectFromPrevious != false {
+                if estimated || prior.estimated {
+                    observedOpen = false
+                    if !forecastOpen { forecastPath.move(to: prior.point) }
+                    forecastPath.addLine(to: point); forecastOpen = true
+                } else {
+                    forecastOpen = false
+                    if !observedOpen { observedPath.move(to: prior.point) }
+                    observedPath.addLine(to: point); observedOpen = true
+                }
+            } else { forecastOpen = false; observedOpen = false }
+            if !estimated, showMarkers {
+                let radius: CGFloat = max(3, CGFloat(lineWidth) * 1.5)
+                markerPath.addEllipse(in: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+            }
+            if showMarkers, !estimated, abs(observation.time - review.time) < 0.5 / max(1, review.nominalFPS),
+               let major = observation.major, let minor = observation.minor, let angle = observation.angle {
+                let half = max(0, major - minor) * rect.width * 0.5
+                var streak = Path()
+                streak.move(to: CGPoint(x: point.x - cos(angle) * half, y: point.y - sin(angle) * half))
+                streak.addLine(to: CGPoint(x: point.x + cos(angle) * half, y: point.y + sin(angle) * half))
+                context.stroke(streak, with: .color(trailColor.opacity(opacity * 0.35)),
+                    style: StrokeStyle(lineWidth: max(2, minor * rect.width), lineCap: .round))
+            }
+            previous = (point, observation.frame, estimated)
+        }
+        context.stroke(observedPath, with: .color(trailColor.opacity(opacity)), style: StrokeStyle(lineWidth: CGFloat(lineWidth), lineCap: .round, lineJoin: .round))
+        context.stroke(forecastPath, with: .color(forecastColor.opacity(opacity)), style: StrokeStyle(lineWidth: CGFloat(lineWidth), lineCap: .round, lineJoin: .round, dash: [max(4, CGFloat(lineWidth) * 2), max(4, CGFloat(lineWidth) * 2)]))
+        if showMarkers { context.fill(markerPath, with: .color(trailColor.opacity(opacity))) }
+    }
+    }
     private func frameContent(size: CGSize) -> some View {
             let imageSize = review.image?.size ?? CGSize(width: 16, height: 9)
             let scale = min(size.width / imageSize.width, size.height / imageSize.height)
@@ -296,53 +343,8 @@ private struct ShotFrameView: View {
                         Image(uiImage: image).resizable().frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
                     }
                 }
-                Canvas { context, _ in
-                    if let seed = review.seed {
-                        let center = CGPoint(x: rect.minX + seed.x * rect.width, y: rect.minY + seed.y * rect.height)
-                        let radius = max(3, review.radius * rect.width)
-                        if review.atOriginFrame {
-                            context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)), with: .color(.orange), lineWidth: 2)
-                        }
-                    }
-                    if showTrail, let observations = review.report?.observations {
-                        var previous: (point: CGPoint, frame: Int, estimated: Bool)?
-                        var forecastPath = Path(), forecastOpen = false
-                        var observedPath = Path(), observedOpen = false, markerPath = Path()
-                        for observation in observations where observation.time <= review.time + 0.0001 {
-                            guard let ball = observation.ball ?? observation.estimatedBall else { previous = nil; forecastOpen = false; observedOpen = false; continue }
-                            let estimated = observation.ball == nil
-                            let point = CGPoint(x: rect.minX + ball.x * rect.width, y: rect.minY + ball.y * rect.height)
-                            if let prior = previous, prior.frame + 1 == observation.frame, observation.connectFromPrevious != false {
-                                if estimated || prior.estimated {
-                                    observedOpen = false
-                                    if !forecastOpen { forecastPath.move(to: prior.point) }
-                                    forecastPath.addLine(to: point); forecastOpen = true
-                                } else {
-                                    forecastOpen = false
-                                    if !observedOpen { observedPath.move(to: prior.point) }
-                                    observedPath.addLine(to: point); observedOpen = true
-                                }
-                            } else { forecastOpen = false; observedOpen = false }
-                            if !estimated, showMarkers {
-                                let radius = max(3, lineWidth * 1.5)
-                                markerPath.addEllipse(in: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
-                            }
-                            if showMarkers, !estimated, abs(observation.time - review.time) < 0.5 / max(1, review.nominalFPS),
-                               let major = observation.major, let minor = observation.minor, let angle = observation.angle {
-                                let half = max(0, major - minor) * rect.width * 0.5
-                                var streak = Path()
-                                streak.move(to: CGPoint(x: point.x - cos(angle) * half, y: point.y - sin(angle) * half))
-                                streak.addLine(to: CGPoint(x: point.x + cos(angle) * half, y: point.y + sin(angle) * half))
-                                context.stroke(streak, with: .color(trailColor.opacity(opacity * 0.35)),
-                                    style: StrokeStyle(lineWidth: max(2, minor * rect.width), lineCap: .round))
-                            }
-                            previous = (point, observation.frame, estimated)
-                        }
-                        context.stroke(observedPath, with: .color(trailColor.opacity(opacity)), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-                        context.stroke(forecastPath, with: .color(forecastColor.opacity(opacity)), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round, dash: [max(4, lineWidth * 2), max(4, lineWidth * 2)]))
-                        if showMarkers { context.fill(markerPath, with: .color(trailColor.opacity(opacity))) }
-                    }
-                }.allowsHitTesting(false)
+                Canvas { context, _ in drawTrail(context: &context, rect: rect) }
+                    .allowsHitTesting(false)
                 if review.atOriginFrame, !review.busy, !review.loadingFrame, let seed = review.seed {
                     let center = CGPoint(x: rect.minX + seed.x * rect.width, y: rect.minY + seed.y * rect.height)
                     let radius = max(3, review.radius * rect.width)
